@@ -87,15 +87,33 @@ function bad_edge(ch, bnd) {
   if (bnd == "digit")  return ch ~ /[0-9]/
   return 0
 }
+# Broad placeholder filter: used ONLY for GENERIC_SECRET, where the value has no
+# provider shape and a word like "test" or "here" is a strong hint of a template.
 function placeholder(v,   lv) {
   lv = tolower(v)
   if (lv ~ /(your|example|sample|placeholder|changeme|change_me|xxxx|dummy|fake|synthetic|redacted|replace|insert|test|todo|here|0123456789|1234567890|<|>|\$|\{|\*\*\*)/) return 1
   if (distinct(v) < 6) return 1
   return 0
 }
+# Narrow template filter for provider-shaped values (sk-..., AIza..., PK...).
+# A random key can contain "test" or "here" by chance, so only skip when the value
+# is clearly a template: masked (xxxx, ***), a counting run, too few distinct
+# characters, or a body (after the provider prefix) that starts with a template word.
+# Characters like < > $ { cannot occur inside these patterns, so a value such as
+# sk-<your key> never matches in the first place.
+function template_value(v,   lv, body) {
+  lv = tolower(v)
+  if (distinct(v) < 6) return 1
+  if (lv ~ /(xxxx|\*\*\*|0123456789|1234567890)/) return 1
+  if (lv ~ /example$/) return 1   # vendor docs end sample keys in EXAMPLE (AWS: AKIA...EXAMPLE)
+  body = lv
+  sub(/^(sk-ant-(api[0-9]+-)?|sk-or-v1-|sk-(proj|svcacct|admin)-|sk-|(sk|rk)_live_|github_pat_|gh[pousr]_|aiza(sy)?|gocspx-|bsa|xox[abeprs]-|akia|asia|pk|ak|[0-9]+:)/, "", body)
+  if (body ~ /^[_-]?(your|example|sample|placeholder|changeme|change_me|replace|insert|dummy|fake|redacted)/) return 1
+  return 0
+}
 # extra per-type sanity checks on the matched value
 function value_ok(type, v, lc) {
-  if (placeholder(v)) return 0
+  if (template_value(v)) return 0
   if (type == "ALPACA_KEY_ID") {
     # real key ids mix letters and digits; plain upper-case words do not
     return count_re(substr(v, 3), "[0-9]") >= 2 && count_re(substr(v, 3), "[A-Z]") >= 4
@@ -120,6 +138,7 @@ function report(type) {
   if (key in SEEN) return
   SEEN[key] = 1
   FOUND++
+  if (FMT == "quiet") return   # line carries secretscan:allow: count it, print nothing
   if (FMT == "tsv") {
     printf "%s\t%s\t%s\t%s\n", type, (COMMIT == "" ? "-" : COMMIT), (FILE == "" ? "(input)" : FILE), LINENO_NEW
   } else if (FOUND <= 25) {
@@ -174,7 +193,7 @@ function scan_generic(   lc, m, M, st, rest, off, name, nameq, sep, v, vstart, q
     if (before ~ /[A-Za-z0-9_.\/-]/) continue
     match(m, "^" NAMERE); nlen = RLENGTH
     name = substr(m, 1, nlen)
-    nameq = substr(m, nlen + 1, 1) ~ /["\047`]/
+    nameq = substr(m, nlen + 1, 2) ~ /^\\?["\047`]/
     if (!match(M, "[A-Za-z0-9_+/~.-]+={0,2}$")) continue
     vstart = RSTART; v = substr(M, vstart, RLENGTH)
     quoted = substr(m, vstart - 1, 1) ~ /["\047`]/ || substr(m, 1, vstart - 1) ~ /["\047`](bearer|token|basic)[ \t]+$/
@@ -229,7 +248,8 @@ BEGIN {
   FAST_PRE = "(PRIVATE KEY|sk-|rk_live_|github_pat_|gh[pousr]_|AIza|GOCSPX-|[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]:[A-Za-z0-9_-]|xox[abeprs]-|hooks\\.slack\\.com|discord|BSA[A-Za-z0-9_-]|AKIA[0-9A-Z]|ASIA[0-9A-Z]|PK[A-Z0-9][A-Z0-9][A-Z0-9]|AK[A-Z0-9][A-Z0-9][A-Z0-9]|[Aa][Pp][Cc][Aa]|[Aa][Ll][Pp][Aa][Cc][Aa]|[Kk][Ee][Yy]|[Ss][Ee][Cc][Rr][Ee][Tt]|[Tt][Oo][Kk][Ee][Nn]|[Pp][Aa][Ss][Ss][Ww]|[Pp][Ww][Dd]|[Cc][Rr][Ee][Dd][Ee][Nn][Tt][Ii][Aa][Ll]|[Aa][Uu][Tt][Hh][Oo][Rr][Ii][Zz][Aa][Tt][Ii][Oo][Nn])"
   # ---- generic: key-like name = long high-entropy literal -------------------
   NAMERE = "(key|secret|token|passw(or)?d|pwd|credential|authorization)[a-z0-9_-]{0,24}|[a-z0-9_][a-z0-9_-]{0,24}(key|secret|token|passw(or)?d|pwd|credential|authorization)[a-z0-9_-]{0,24}"
-  GEN = "(" NAMERE ")" "[\"\047`]?\\]?[ \t]*(:=|=>|=|:)[ \t]*(f|b|r|u)?[\"\047`]?((bearer|token|basic)[ \t]+)?[a-z0-9_+/~.-]{16,128}={0,2}"
+  # a quote may be JSON-escaped (\" or \') as in .ipynb source lines
+  GEN = "(" NAMERE ")" "(\\\\?[\"\047`])?\\]?[ \t]*(:=|=>|=|:)[ \t]*(f|b|r|u)?(\\\\?[\"\047`])?((bearer|token|basic)[ \t]+)?[a-z0-9_+/~.-]{16,128}={0,2}"
   # names that contain a key word but are not credentials
   NAMEX = "((cache|sort|primary|foreign|partition|idempotency|dedupe?|hot|row|lookup|map|storage|panel|state|doc|p|object|s3|redis|i18n|translation|react|list|unique|group|composite|shortcut|keyboard|monkey|turkey|donkey|jockey|hockey|whisky|whiskey|next|prev|page|cursor|continuation|sync|csrf|xsrf)[_.-]?(key|token)s?|keyword|(max|num|n|total|count)[_.-]?tokens?|tokens?[_.-]?(count|limit|usage|len|length|budget|max|type|types)|[_.-](path|file|filename|dir|url|uri|name|names|type|len|length|size|count|header|prefix|field|env|var|limit|hash|sha|digest|fingerprint|policy|rotation|expires?|expiry|ttl)$)"
   # ---- allowlist ------------------------------------------------------------

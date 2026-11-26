@@ -157,6 +157,57 @@ class ContentGuardTests(unittest.TestCase):
                 self.assertIn("GENERIC_SECRET", res.stdout)
                 self.assertNotIn(secret_val, res.stdout + res.stderr)
 
+    def test_blocks_generic_secret_with_json_escaped_quotes_in_notebooks(self):
+        # .ipynb stores source lines as JSON strings, so quotes arrive as \" (or \').
+        secret_val = "".join(["Zq7Lm2Xv", "9Rt4Kp8W", "c3Hn6Jd1Bf5Gy0Ts4Ue8"])
+        forms = [
+            '+    "api_key=\\"' + secret_val + '\\"\\n",\n',
+            '+    "os.environ[\\"SERVICE_TOKEN\\"] = \\"' + secret_val + '\\"\\n",\n',
+            "+    \"client_secret = \\'" + secret_val + "\\'\\n\",\n",
+        ]
+        for line in forms:
+            with self.subTest(line=line[:30]):
+                diff = (
+                    "diff --git a/nb.ipynb b/nb.ipynb\n+++ b/nb.ipynb\n@@ -0,0 +1,1 @@\n" + line
+                )
+                res = run_scan(["nb.ipynb"], diff, fmt="tsv")
+                self.assertEqual(res.returncode, 1, line[:30])
+                self.assertIn("GENERIC_SECRET\t-\tnb.ipynb\t1", res.stdout)
+                self.assertNotIn(secret_val, res.stdout + res.stderr)
+
+    def test_notebook_env_lookup_is_not_flagged(self):
+        line = '+    "api_key = os.environ[\\"OPENAI_API_KEY\\"]\\n",\n'
+        self.assertEqual(scan(["nb.ipynb"], line), 0)
+
+    def test_provider_key_containing_a_template_word_by_chance_is_still_blocked(self):
+        # Random keys can contain "test", "here", "todo", "fake" by chance; only the
+        # GENERIC_SECRET rule may use that broad word filter.
+        cases = [
+            ("OPENAI_KEY", "sk-proj-" + "Q7w2E9r4" + "test" + "T1y6U3i8O5p0A2s7D4f9"),
+            ("OPENAI_KEY", "sk-" + "Mn4Bv8Cx2Z" + "here" + "6Lk1Jh5Gf9Ds3Ap7Qw0Er"),
+            ("GOOGLE_API_KEY", "AIza" + "SyB1c2D3e4F5" + "todo" + "6H7i8J9k0L1m2N3op4Q"),
+            ("ANTHROPIC_KEY", "sk-ant-" + "api03-" + "9f8e7d6c" + "fake" + "5b4a3f2e1d0c9b8a7f6e5d"),
+        ]
+        for expected_type, key in cases:
+            with self.subTest(expected_type=expected_type):
+                res = run_scan(["cfg.py"], f"+OPENAI_API_KEY={key}\n", fmt="tsv")
+                self.assertEqual(res.returncode, 1)
+                self.assertIn(expected_type, res.stdout)
+                self.assertNotIn(key, res.stdout + res.stderr)
+
+    def test_provider_shaped_templates_are_ignored(self):
+        templates = [
+            "sk-proj-" + "your_openai_key_goes_in_the_env_file",
+            "sk-" + "x" * 40,
+            "AIza" + "Sy" + "X" * 33,
+            "sk-ant-" + "api03-" + "example" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4",
+            # AWS's published documentation key ends in EXAMPLE
+            "AKIA" + "IOSFODNN7" + "EXAMPLE",
+        ]
+        for value in templates:
+            with self.subTest(value=value[:12]):
+                self.assertEqual(scan(["README.md"], f"+OPENAI_API_KEY={value}\n"), 0)
+
     def test_ignores_placeholder_values(self):
         self.assertEqual(scan(["notes.txt"], "+TELEGRAM_BOT_TOKEN=your_token_here"), 0)
 
@@ -190,13 +241,23 @@ class AllowlistTests(unittest.TestCase):
         res = run_scan(["cfg.py"], line)
         self.assertEqual(res.returncode, 0)
         self.assertNotIn(key, res.stdout + res.stderr)
+        # An allowed line must not print a BLOCKED verdict (only the suppressed note).
+        self.assertNotIn("BLOCKED", res.stdout + res.stderr)
+        self.assertIn("allowed by secretscan:allow", res.stdout)
+
+    def test_inline_marker_on_generic_secret_prints_no_blocked_line(self):
+        val = "".join(["v9X2mK7p", "Q4rT8wZ1", "nB5cF3hJ6kL0"])
+        res = run_scan(["x.py"], f"+SERVICE_TOKEN = '{val}'  # secretscan:allow\n")
+        self.assertEqual(res.returncode, 0)
+        self.assertNotIn("BLOCKED", res.stdout + res.stderr)
+        self.assertNotIn(val, res.stdout + res.stderr)
 
     def test_repo_secretscan_allow_file_filters_by_type_and_path(self):
         gkey = "AIza" + "SyB1c2D3e4F5g6H7i8J9k0L1m2N3o4P5q6R"
         okey = "sk-or-" + "v1-" + "9f2ab7c41d8e60b3aa71"
         with tempfile.NamedTemporaryFile("w", suffix=".allow", delete=False) as tf:
             tf.write("# Allow Google key in saved HTML fixtures only\n")
-            tf.write("GOOGLE_API_KEY ^fixtures/.*\.html$\n")
+            tf.write(r"GOOGLE_API_KEY ^fixtures/.*\.html$" + "\n")
             allow_path = tf.name
         try:
             allowed_diff = (
