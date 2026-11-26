@@ -51,6 +51,29 @@ def resolve_credentials(data_dir: Path) -> tuple[Optional[str], Optional[str]]:
     return token, chat
 
 
+def is_dm_chat(chat_id: Optional[str]) -> bool:
+    """True only for a direct-message user chat_id (positive integer), never a group or channel."""
+    if not chat_id:
+        return False
+    s = str(chat_id).strip()
+    return s.isdigit() and int(s) > 0
+
+
+def send_secret_alert(repo: str, branch: str, detail: str, data_dir: Path) -> bool:
+    """Alert Peter via Telegram DM when the secret-scan guardrail refuses a push.
+
+    Strictly DM-only: refuses to send if the configured chat_id is a group or
+    channel (negative integer or @handle). Never includes secret values; the
+    scanner output reports only finding TYPE, file, line, and commit.
+    """
+    _, chat = resolve_credentials(data_dir)
+    if not is_dm_chat(chat):
+        return False
+    cleaned = (detail or "").strip()
+    text = f"ghrp secret-scan blocked push: {repo} ({branch})\n\n{cleaned}".strip()
+    return send(text, data_dir)
+
+
 def send(text: str, data_dir: Path) -> bool:
     """Send one message. Returns False (quietly) when unconfigured."""
     token, chat = resolve_credentials(data_dir)

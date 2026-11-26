@@ -157,13 +157,15 @@ class Syncer:
         empty_tree = git_repo.run(["hash-object", "-t", "tree", "/dev/null"]).stdout.strip()
         return f"{empty_tree}..HEAD"
 
-    def _secret_scan(self, git_repo: GitRepo, branch: str) -> None:
+    def _secret_scan(self, git_repo: GitRepo, branch: str, repo_name: Optional[str] = None) -> None:
         """Block the push if the outgoing diff trips the secret-scan guardrail."""
         import os
         import subprocess as sp
+        from github_repo_push.notify import send_secret_alert
+
         script = Path(__file__).resolve().parents[2] / "scripts" / "secret_scan.sh"
         if not script.exists():
-            raise RuntimeError(f"Secret-scan script missing: {script} (refusing to push a public repo unscanned)")
+            raise RuntimeError(f"Secret-scan script missing: {script} (refusing to push unscanned)")
         rng = self._outgoing_range(git_repo, branch)
 
         # Scan PER COMMIT (`log -p`), not endpoint-to-endpoint (`diff A..B`).
@@ -184,6 +186,10 @@ class Syncer:
         )
         if result.returncode != 0:
             detail = ((result.stdout or "") + (result.stderr or "")).strip()
+            try:
+                send_secret_alert(repo_name or git_repo.path.name, branch, detail, self.data_dir)
+            except Exception:
+                pass
             raise RuntimeError(f"Secret-scan guardrail blocked push:\n{detail}")
 
     def push_repo(
@@ -301,8 +307,7 @@ class Syncer:
                 if not record.message:
                     record.message = f"Would push ({sync.value})"
             else:
-                if config.visibility == RepoVisibility.PUBLIC.value:
-                    self._secret_scan(git_repo, config.push_branch)
+                self._secret_scan(git_repo, config.push_branch, repo_name=config.name)
                 git_repo.push("origin", config.push_branch, force=force)
                 record.status = PushStatus.SUCCESS
 

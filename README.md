@@ -113,11 +113,25 @@ Runtime data (append-only `push_history.jsonl` audit log) lives in
 
 Overrides: `GHRP_CONFIG_DIR`, `GHRP_DATA_DIR`.
 
+## Zero-Trust Secret Policy (Standing Rule)
+
+Every repository under `~/GitHub` (public and private) follows a zero-trust credential rule:
+
+1. **Keys only in `.env` (gitignored)**: Real API keys, tokens, passwords, and webhook URLs live exclusively in a gitignored `.env` file (or an external secret store outside the repo). Only placeholder templates (`.env.example`, `.env.sample`, `.env.template`, `.env.dist`) may be tracked.
+2. **Code reads environment variables**: Code and scripts read credentials via `os.environ` / `os.getenv` at runtime — never hardcode or assign keys in source files (e.g. `os.environ['APCA_API_KEY_ID'] = 'PK...'` is forbidden).
+3. **No keys in code, tests, or docs**: Never commit real or live-shaped credentials in code, tests, notebooks, or documentation. Tests that exercise secret scanning build synthetic fake values at runtime.
+4. **Four-layer enforcement**:
+   - **Shared value-based + generic scanner (`scripts/secret_scan.sh`)**: Dependency-free (`bash` + `grep` + `awk`) scanner matching provider token shapes (Alpaca `PK`/`AK` IDs and 40-char secrets near `APCA`/`ALPACA`, Telegram bot tokens, OpenAI `sk-`, Anthropic `sk-ant-`, OpenRouter `sk-or-v1-`, Google `AIza`/`GOCSPX-`, GitHub `ghp_`/`gho_`/`github_pat_`, Brave `BSA...`, Slack, Discord, Stripe, AWS `AKIA`/`ASIA`, private keys), generic high-entropy assignments (`os.environ[...] = '...'`, dict/bracket forms, standard assignments), and blocked staged filenames. Reports only `TYPE`, `file`, `line`, and `commit` — never the secret value. Supports inline `secretscan:allow` and per-repo `.secretscan-allow`.
+   - **Fleet pre-commit hook (`scripts/install_hooks.sh`)**: Idempotently installs a `pre-commit` hook (`git diff --cached`) across all git repos under `~/GitHub` while chaining and preserving any existing hooks (`core.hooksPath`, `.git/hooks/pre-commit`, and worktrees).
+   - **Per-commit push scan + DM alert**: `ghrp` scans every outgoing commit (`git log -p`) on push and sends a DM-only Telegram alert to Peter if a push is refused.
+   - **Standing agent template (`docs/template/AGENTS_CLAUDE_TEMPLATE.md`)**: Drop-in standing rule template for new and existing repositories' `AGENTS.md` and `CLAUDE.md` files.
+
 ## Safety model
 
 - **Dry-run never mutates**: no staging, no commits, no remote creation.
 - **Ignore patterns are enforced**: staging is file-by-file; `.env`, DBs, caches, logs never enter a commit made by this tool.
-- **Secret scan**: pushes of public repos run `scripts/secret_scan.sh` over the outgoing diff and are blocked on a hit.
+- **Secret scan + DM alert**: pushes run `scripts/secret_scan.sh` per commit (`git log -p`) over the outgoing range for all repos and are blocked on a hit, sending a DM-only Telegram alert to Peter with the zero-secret finding location.
+- **Pre-commit hook across `~/GitHub`**: `scripts/install_hooks.sh` wires `scripts/secret_scan.sh` into every local repo's `pre-commit` hook while chaining pre-existing hooks.
 - **No blind fleet commits**: `push-all` skips dirty worktrees unless `--commit` is explicit.
 - **Diverged/behind refusal**: pushes are refused when local is behind or diverged unless `--force` (uses `--force-with-lease`).
 - **Profile fidelity**: the generator's output is locked byte-identical to the live profile README by a golden test.
@@ -127,7 +141,9 @@ Overrides: `GHRP_CONFIG_DIR`, `GHRP_DATA_DIR`.
 
 ```
 config/                      # canonical config (version-controlled)
-scripts/secret_scan.sh       # push guardrail (grep-based, dependency-free)
+docs/template/               # standing zero-trust secret rule template (AGENTS_CLAUDE_TEMPLATE.md)
+scripts/secret_scan.sh       # shared value-based + generic secret scanner (bash + grep + awk)
+scripts/install_hooks.sh     # idempotent pre-commit hook installer for ~/GitHub repos
 src/github_repo_push/
   cli.py                     # click CLI (flat commands listed above)
   models.py                  # pydantic models

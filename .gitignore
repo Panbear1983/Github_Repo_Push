@@ -9,7 +9,8 @@ data/
 .DS_Store
 build/
 
-# Credentials — this repo is PUBLIC, never commit a real env file
+# Credentials & local sweep reports — this repo is PUBLIC, never commit secrets or audit reports
 .env
 .env.*
 !.env.example
+reports/
