@@ -415,3 +415,258 @@ repos:
   cron_enabled: false
   visibility: public
   enabled: true
+- name: Company_Scoreboard
+  local_path: /Users/peter/GitHub/Company_Scoreboard
+  remote: Panbear1983/Company_Scoreboard
+  default_branch: main
+  push_branch: main
+  protected_branches:
+  - main
+  - master
+  require_pr: false
+  ignore_patterns: []
+  profile_section: null
+  profile_featured: false
+  profile_description: Company Scoreboard is a Python project for automating a focused
+    local workflow.
+  profile_ai_prompt: null
+  tags:
+  - auto-registered
+  - publish-ok
+  cron_schedule: null
+  cron_enabled: false
+  visibility: private
+  enabled: true
+- name: Ghost_Hands
+  local_path: /Users/peter/GitHub/Ghost_Hands
+  remote: Panbear1983/Ghost_Hands
+  default_branch: build/phases-0-3
+  push_branch: build/phases-0-3
+  protected_branches:
+  - main
+  - master
+  require_pr: false
+  ignore_patterns: []
+  profile_section: null
+  profile_featured: false
+  profile_description: Ghost Hands is a Python project for automating a focused local
+    workflow.
+  profile_ai_prompt: null
+  tags:
+  - auto-registered
+  cron_schedule: null
+  cron_enabled: false
+  visibility: private
+  enabled: true
+- name: Job_Search_Engine
+  local_path: /Users/peter/GitHub/Job_Search_Engine
+  remote: Panbear1983/Job_Search_Engine
+  default_branch: main
+  push_branch: main
+  protected_branches:
+  - main
+  - master
+  require_pr: false
+  ignore_patterns: []
+  profile_section: null
+  profile_featured: false
+  profile_description: Job Search Engine is a Python project for automating a focused
+    local workflow.
+  profile_ai_prompt: null
+  tags:
+  - auto-registered
+  - publish-ok
+  cron_schedule: null
+  cron_enabled: false
+  visibility: private
+  enabled: true
+- name: K2C_Game_Engine
+  local_path: /Users/peter/GitHub/K2C_Game_Engine
+  remote: Panbear1983/K2C_Game_Engine
+  default_branch: main
+  push_branch: main
+  protected_branches:
+  - main
+  - master
+  require_pr: false
+  ignore_patterns: []
+  profile_section: null
+  profile_featured: false
+  profile_description: K2C Game Engine is a local project repository prepared for
+    GitHub publishing.
+  profile_ai_prompt: null
+  tags:
+  - auto-registered
+  cron_schedule: null
+  cron_enabled: false
+  visibility: private
+  enabled: true
+- name: Kylie_Auto_Reply
+  local_path: /Users/peter/GitHub/Kylie_Auto_Reply
+  remote: Panbear1983/Kylie_Auto_Reply
+  default_branch: main
+  push_branch: main
+  protected_branches:
+  - main
+  - master
+  require_pr: false
+  ignore_patterns: []
+  profile_section: null
+  profile_featured: false
+  profile_description: Kylie Auto Reply is a Python project for automating a focused
+    local workflow.
+  profile_ai_prompt: null
+  tags:
+  - auto-registered
+  cron_schedule: null
+  cron_enabled: false
+  visibility: private
+  enabled: true
+- name: Mac_Health_Guard
+  local_path: /Users/peter/GitHub/Mac_Health_Guard
+  remote: Panbear1983/Mac_Health_Guard
+  default_branch: main
+  push_branch: main
+  protected_branches:
+  - main
+  - master
+  require_pr: false
+  ignore_patterns: []
+  profile_section: null
+  profile_featured: false
+  profile_description: Mac Health Guard is a Python project for automating a focused
+    local workflow.
+  profile_ai_prompt: null
+  tags:
+  - auto-registered
+  cron_schedule: null
+  cron_enabled: false
+  visibility: private
+  enabled: true
+- name: PeterPan-Portfolio-Website-redesign-framer.com
+  local_path: /Users/peter/GitHub/PeterPan Portfolio Website redesign (framer.com)
+  remote: Panbear1983/PeterPan-Portfolio-Website-redesign-framer.com
+  default_branch: main
+  push_branch: main
+  protected_branches:
+  - main
+  - master
+  require_pr: false
+  ignore_patterns: []
+  profile_section: null
+  profile_featured: false
+  profile_description: PeterPan Portfolio Website redesign framer.com is a Python
+    project for automating a focused local workflow.
+  profile_ai_prompt: null
+  tags:
+  - auto-registered
+  cron_schedule: null
+  cron_enabled: false
+  visibility: private
+  enabled: true
+- name: Resume_Profile
+  local_path: /Users/peter/GitHub/Resume_Profile
+  remote: Panbear1983/Resume_Profile
+  default_branch: main
+  push_branch: main
+  protected_branches:
+  - main
+  - master
+  require_pr: false
+  ignore_patterns: []
+  profile_section: null
+  profile_featured: false
+  profile_description: Resume Profile is a Python project for automating a focused
+    local workflow.
+  profile_ai_prompt: null
+  tags:
+  - auto-registered
+  cron_schedule: null
+  cron_enabled: false
+  visibility: private
+  enabled: true
+- name: Team_Room
+  local_path: /Users/peter/GitHub/Team_Room
+  remote: Panbear1983/Team_Room
+  default_branch: main
+  push_branch: main
+  protected_branches:
+  - main
+  - master
+  require_pr: false
+  ignore_patterns: []
+  profile_section: null
+  profile_featured: false
+  profile_description: Team Room is a local project repository prepared for GitHub
+    publishing.
+  profile_ai_prompt: null
+  tags:
+  - auto-registered
+  cron_schedule: null
+  cron_enabled: false
+  visibility: private
+  enabled: true
+- name: Travel_Agent
+  local_path: /Users/peter/GitHub/Travel_Agent
+  remote: Panbear1983/Travel_Agent
+  default_branch: main
+  push_branch: main
+  protected_branches:
+  - main
+  - master
+  require_pr: false
+  ignore_patterns: []
+  profile_section: null
+  profile_featured: false
+  profile_description: Travel Agent is a Python project for automating a focused local
+    workflow.
+  profile_ai_prompt: null
+  tags:
+  - auto-registered
+  - publish-ok
+  cron_schedule: null
+  cron_enabled: false
+  visibility: private
+  enabled: true
+- name: Update_Watchdog
+  local_path: /Users/peter/GitHub/Update_Watchdog
+  remote: Panbear1983/Update_Watchdog
+  default_branch: main
+  push_branch: main
+  protected_branches:
+  - main
+  - master
+  require_pr: false
+  ignore_patterns: []
+  profile_section: null
+  profile_featured: false
+  profile_description: Update Watchdog is a Python project for automating a focused
+    local workflow.
+  profile_ai_prompt: null
+  tags:
+  - auto-registered
+  cron_schedule: null
+  cron_enabled: false
+  visibility: private
+  enabled: true
+- name: Driver_Default
+  local_path: "/Users/peter/GitHub/\u5730\u7A96Driver_Default"
+  remote: Panbear1983/Driver_Default
+  default_branch: main
+  push_branch: main
+  protected_branches:
+  - main
+  - master
+  require_pr: false
+  ignore_patterns: []
+  profile_section: null
+  profile_featured: false
+  profile_description: Driver Default is a local project repository prepared for GitHub
+    publishing.
+  profile_ai_prompt: null
+  tags:
+  - auto-registered
+  cron_schedule: null
+  cron_enabled: false
+  visibility: private
+  enabled: true
