@@ -395,9 +395,9 @@ repos:
   cron_enabled: false
   visibility: private
   enabled: false
-- name: Claude_Voice
-  local_path: /Users/peter/GitHub/Claude_Voice
-  remote: Panbear1983/Claude_Voice
+- name: Agent_Control_Desk
+  local_path: /Users/peter/GitHub/Agent_Control_Desk
+  remote: Panbear1983/Agent_Control_Desk
   default_branch: main
   push_branch: main
   protected_branches:
