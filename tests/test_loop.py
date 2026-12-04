@@ -299,9 +299,12 @@ class SensitiveRepoTests(LoopTestBase):
         self.assertEqual(self.gh.created, [])
 
     def test_ordinary_repo_without_remote_is_created_private(self):
-        self.ws.make_repo("Brand_New", origin=False, visibility="public")
-        self.run_loop()
+        work = self.ws.make_repo("Brand_New", origin=False, visibility="public")
+        self.gh.origins = self.ws.origins
+        out, _ = self.run_loop()
         self.assertEqual(self.gh.created, [("Brand_New", "private")])
+        self.assertEqual(out["Brand_New"].status, "pushed")
+        self.assertEqual(self.ws.origin_head("Brand_New"), git(work, "rev-parse", "HEAD"))
 
 
 class DryRunTests(LoopTestBase):

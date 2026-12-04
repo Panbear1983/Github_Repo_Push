@@ -13,6 +13,10 @@ from typing import Optional
 
 import yaml
 
+# Never let a test wake the real Jarvis: the loop's default wake command is
+# replaced by a no-op for every test module that uses these fakes.
+os.environ["GHRP_LOOP_WAKE_CMD"] = "/usr/bin/true"
+
 
 def git(cwd, *args, check=True):
     result = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True)
@@ -66,8 +70,15 @@ class FakeGitHub:
         return name in self.repos
 
     def create_repo(self, config, source_path=None):
+        """Like `gh repo create --source --remote origin`, but the new 'GitHub
+        repo' is a local bare repo, so no test ever reaches the real account."""
         self.created.append((config.repo_name, config.visibility))
         self.repos[config.repo_name] = config.visibility != "public"
+        if not self.origins or source_path is None:
+            raise RuntimeError("fake gh: nowhere to create the repo")
+        bare = self.origins / f"{config.repo_name}.git"
+        subprocess.run(["git", "init", "-q", "--bare", str(bare)], check=True)
+        subprocess.run(["git", "remote", "add", "origin", f"file://{bare}"], cwd=source_path, check=True)
 
     def list_repos(self, limit=200):
         return []

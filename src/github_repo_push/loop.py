@@ -143,6 +143,65 @@ def hook_syntax_problem(git_repo: GitRepo) -> Optional[str]:
     return None
 
 
+# ---- report to Jarvis -----------------------------------------------------------
+
+DEFAULT_WAKE = ["hermes", "-p", "orchestrator", "-z"]  # same wake auto_release uses
+
+
+def report_hour() -> int:
+    """Local hour after which the day's one summary goes out (GHRP_LOOP_REPORT_HOUR, default 21)."""
+    try:
+        return max(0, min(23, int(os.environ.get("GHRP_LOOP_REPORT_HOUR", "21"))))
+    except ValueError:
+        return 21
+
+
+def wake_jarvis(message: str) -> bool:
+    """Start Jarvis's wake command detached with the message as last argument.
+    Override with GHRP_LOOP_WAKE_CMD. True if it started cleanly."""
+    import shlex
+    raw = os.environ.get("GHRP_LOOP_WAKE_CMD")
+    cmd = (shlex.split(raw) if raw else list(DEFAULT_WAKE)) + [message]
+    try:
+        proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL, start_new_session=True)
+    except OSError:
+        return False
+    try:
+        return proc.wait(timeout=5) == 0
+    except subprocess.TimeoutExpired:
+        return True  # still working: it started fine
+
+
+def daily_summary(report: dict, repair: list, held: list) -> str:
+    since = report.get("since", "")
+    try:
+        since = datetime.fromisoformat(since).strftime("%m-%d %H:%M")
+    except ValueError:
+        pass
+    lines = [f"ghrp loop — daily summary for Jarvis (since {since}). Plain report; nothing was sent to anyone else."]
+    pushed = report.get("pushed") or {}
+    if pushed:
+        parts = [f"{name} ({n} commit{'s' if n != 1 else ''})" for name, n in sorted(pushed.items())]
+        lines.append(f"Pushed {len(pushed)} repo(s): " + ", ".join(parts) + ".")
+    else:
+        lines.append("Pushed: nothing new.")
+    registered = report.get("registered") or []
+    lines.append(f"Auto-registered {len(registered)}: " + ", ".join(registered) + "." if registered
+                 else "Auto-registered: none.")
+    if repair:
+        lines.append(f"Needs repair ({len(repair)}):")
+        lines += [f"- {name}: {e.get('step')} — {one_line(e.get('error'), 160)} "
+                  f"(failing since {str(e.get('first_seen', ''))[:10]}, {e.get('attempts')} attempts)"
+                  for name, e in repair]
+    else:
+        lines.append("Needs repair: none.")
+    if held:
+        lines.append("Held before their first upload (private records; check history, then add tag "
+                     f"'{sensitive.PUBLISH_OK_TAG}'): " + ", ".join(held) + ".")
+    return "\n".join(lines)
+
+
 def wip_message(when: datetime, files: list[str]) -> str:
     lines = [f"WIP auto-commit {when:%Y-%m-%d %H:%M}", "",
              "Committed by the ghrp loop: these changes sat uncommitted for over 2 hours.", "", "Files:"]
@@ -177,6 +236,7 @@ class Loop:
     def __init__(self, registry, syncer, data_dir: Path, reports_dir: Path, base_dir: Path, *,
                  now: Optional[Callable[[], datetime]] = None,
                  scan: Optional[Callable[[GitRepo], list[Finding]]] = None,
+                 wake: Optional[Callable[[str], bool]] = None,
                  dry_run: bool = False, echo: Optional[Callable[[str], None]] = None):
         self.registry = registry
         self.syncer = syncer
@@ -185,6 +245,7 @@ class Loop:
         self.base_dir = base_dir
         self.now = now or (lambda: datetime.now().astimezone())
         self.scan = scan or scan_staged
+        self.wake = wake or wake_jarvis
         self.dry_run = dry_run
         self.echo = echo or (lambda _line: None)
         # Jarvis gets the report; nobody gets a Telegram alert from inside the scan.
@@ -250,6 +311,44 @@ class Loop:
             self._profile_step(result, state)
         except Exception as exc:  # noqa: BLE001 - never lose the pass over the profile page
             result.notes.append(f"Profile page: failed this pass, will retry — {one_line(str(exc))}")
+        try:
+            self._report_step(result, state)
+        except Exception as exc:  # noqa: BLE001
+            result.notes.append(f"Report to Jarvis: failed — {one_line(str(exc))}")
+
+    # -- F: one plain summary a day, to Jarvis only --
+    def _report_step(self, result: LoopResult, state: dict) -> None:
+        if self.dry_run:
+            return
+        now = self.now()
+        report = state.setdefault("report", {})
+        report.setdefault("since", self._iso(now))
+        pushed = report.setdefault("pushed", {})
+        for o in result.outcomes:
+            if o.status == "pushed":
+                pushed[o.repo] = pushed.get(o.repo, 0) + o.pushed_commits
+        registered = report.setdefault("registered", [])
+        registered += [f"{c.name} ({c.visibility})" for c in result.registered]
+        held = sorted({o.repo for o in result.outcomes if o.status == "held"})
+
+        today = now.date().isoformat()
+        if report.get("last_sent_date") == today or now.hour < report_hour():
+            return
+        repair = sorted((name, e) for name, e in state["repos"].items() if e.get("status") == "needs-repair")
+        if not (pushed or registered or repair or held):
+            report["last_sent_date"] = today
+            return
+        message = daily_summary(report, repair, held)
+        if self.wake(message):
+            self._save_summary(now, message)
+            state["report"] = {"since": self._iso(now), "pushed": {}, "registered": [], "last_sent_date": today}
+            result.notes.append("Report to Jarvis: daily summary sent")
+        else:
+            result.notes.append("Report to Jarvis: could not start the wake command; will try next pass")
+
+    def _save_summary(self, now: datetime, message: str) -> None:
+        self.reports_dir.mkdir(parents=True, exist_ok=True)
+        (self.reports_dir / f"loop_summary_{now:%Y-%m-%d}.md").write_text(message + "\n", encoding="utf-8")
 
     def _profile_repo(self) -> str:
         defaults = self.registry.push_rules.defaults if self.registry.push_rules else {}
