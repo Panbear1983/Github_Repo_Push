@@ -42,11 +42,20 @@ class FakeGitHub:
     """Stands in for GitHubAPI: knows which repos 'exist' and their visibility;
     records creations; never touches the network."""
 
-    def __init__(self, owner="Panbear1983", repos: Optional[dict] = None, readme: Optional[str] = None):
+    def __init__(self, owner="Panbear1983", repos: Optional[dict] = None, readme: Optional[str] = None,
+                 origins: Optional[Path] = None):
         self.owner = owner
         self.repos = dict(repos or {})  # name -> is_private
         self.created: list[tuple[str, str]] = []
         self.readme = readme
+        self.origins = origins  # serve get_readme / clone_repo from these bare repos
+
+    def clone_repo(self, name, target):
+        if not self.origins:
+            return False
+        r = subprocess.run(["git", "clone", "-q", f"file://{self.origins / (name + '.git')}", str(target)],
+                           capture_output=True, text=True)
+        return r.returncode == 0
 
     def get_repo(self, name):
         if name not in self.repos:
@@ -64,7 +73,11 @@ class FakeGitHub:
         return []
 
     def get_readme(self, name):
-        return self.readme
+        if self.readme is not None or not self.origins:
+            return self.readme
+        r = subprocess.run(["git", "--git-dir", str(self.origins / f"{name}.git"), "show", "HEAD:README.md"],
+                           capture_output=True, text=True)
+        return r.stdout if r.returncode == 0 else None
 
 
 def set_mtime(path: Path, when: datetime):

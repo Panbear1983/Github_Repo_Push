@@ -37,7 +37,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Callable, Optional
 
-from github_repo_push import discover, readme_intro, screenshots, sensitive
+from github_repo_push import discover, profile_sync, readme_intro, screenshots, sensitive
 from github_repo_push.git_ops import GitRepo
 from github_repo_push.ignore import filter_paths
 from github_repo_push.models import PushStatus, RepoConfig
@@ -245,7 +245,54 @@ class Loop:
             self.registry.repos.extend(reg.added)
 
     def _after_repos(self, result: LoopResult, state: dict) -> None:
-        """Hook for the steps that run once per pass after every repo."""
+        """Once per pass, after every repo: the profile page (D) and the report (F)."""
+        try:
+            self._profile_step(result, state)
+        except Exception as exc:  # noqa: BLE001 - never lose the pass over the profile page
+            result.notes.append(f"Profile page: failed this pass, will retry — {one_line(str(exc))}")
+
+    def _profile_repo(self) -> str:
+        defaults = self.registry.push_rules.defaults if self.registry.push_rules else {}
+        return defaults.get("profile_repo", "Panbear1983")
+
+    def _profile_step(self, result: LoopResult, state: dict) -> None:
+        old = state.get("profile_registry")
+        if old is None:
+            # First pass: remember what the registry looked like before this
+            # pass's newcomers; nothing already registered gets published.
+            old = profile_sync.registry_snapshot(self.registry)
+            for config in result.registered:
+                old.pop(config.repo_name, None)
+            if not self.dry_run:
+                state["profile_registry"] = old
+            result.notes.append("Profile page: first pass, current registry recorded")
+        if profile_sync.registry_snapshot(self.registry) == old:
+            return
+        profile_repo = self._profile_repo()
+        live = self.syncer.github_api.get_readme(profile_repo)
+        if live is None:
+            result.notes.append("Profile page: could not read it from GitHub; will try next pass")
+            return
+        content, notes, snapshot = profile_sync.plan(self.registry, old, live)
+        summary = "; ".join(notes) or "no visible change"
+        if content is None:
+            if not self.dry_run:
+                state["profile_registry"] = snapshot
+            result.notes.append(f"Profile page: already up to date ({summary})")
+            return
+        if self.dry_run:
+            result.notes.append(f"Profile page: would update and push ({summary})")
+            return
+        self.registry.save_profile()
+        profile_sync.publish(self.syncer, profile_repo, content)
+        state["profile_registry"] = snapshot
+        result.notes.append(f"Profile page: updated and pushed ({summary})")
+        # Our push leaves the local copy one commit behind; fast-forward it (refuses if dirty).
+        local = next((c for c in self.registry.repos if c.repo_name == profile_repo), None)
+        if local is not None and local.get_full_local_path().exists():
+            pulled = self.syncer.pull_repo(local)
+            if not pulled.success:
+                result.notes.append(f"Profile page: local copy not updated — {pulled.message}")
 
     # -- one repo --
     def _run_repo(self, config: RepoConfig, state: dict) -> RepoOutcome:
@@ -343,6 +390,8 @@ class Loop:
             out.note(f"README step skipped: {one_line(str(exc))}")
 
     def _readme(self, config: RepoConfig, git_repo: GitRepo, out: RepoOutcome) -> None:
+        if config.repo_name == self._profile_repo():
+            return  # the profile page is written by the profile step, never given README blocks
         root = git_repo.path
         dirty = git_repo.run(["status", "--porcelain", "--", *readme_intro.MANAGED_PATHS],
                              check=False).stdout.strip()
