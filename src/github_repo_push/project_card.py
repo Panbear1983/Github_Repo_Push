@@ -45,8 +45,9 @@ def headline(readme_text: Optional[str], fallback: str) -> str:
             text = line[2:]
             text = re.sub(r"!\[[^\]]*\]\([^)]*\)", "", text)
             text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", text)
-            text = re.sub(r"[*_`<>]", "", text)
-            text = "".join(ch for ch in text if ch.isprintable() and ord(ch) < 0x2000).strip()
+            text = re.sub(r"[*`<>]", "", text).replace("_", " ")
+            text = "".join(ch for ch in text if ch.isprintable() and ord(ch) < 0x2000)
+            text = re.sub(r"\s+", " ", text).strip()
             if text and not _DIGITS.search(text):
                 return text[:60]
             break
