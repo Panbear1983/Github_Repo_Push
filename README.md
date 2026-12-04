@@ -3,6 +3,25 @@
 Unified repository dashboard and push manager for the Panbear1983 GitHub account.
 Consolidates and supersedes [Github_Push_Automator](https://github.com/Panbear1983/Github_Push_Automator) (archived 2026-08-17).
 
+<!-- ghrp:screenshots-start -->
+## Screenshots
+
+> Taken automatically from demo data by the push tool's screenshot engine — never from real data.
+
+![Every project at a glance: sync status, uncommitted changes, last push times and open pull requests.](docs/screenshots/1_overview.png)
+
+*Every project at a glance: sync status, uncommitted changes, last push times and open pull requests.*
+
+![Open any project in place to browse its folders and files.](docs/screenshots/2_folder_tree.png)
+
+*Open any project in place to browse its folders and files.*
+
+![Search file and folder names across every project at once.](docs/screenshots/3_search.png)
+
+*Search file and folder names across every project at once.*
+
+<!-- ghrp:screenshots-end -->
+
 ## Features
 
 - **Repo Registry**: Config-driven management of all local/remote repos (`config/repos.yaml`)
