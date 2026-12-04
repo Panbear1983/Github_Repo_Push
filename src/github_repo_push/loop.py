@@ -213,13 +213,85 @@ def wip_message(when: datetime, files: list[str]) -> str:
 
 # ---- state -------------------------------------------------------------------
 
-def load_state(data_dir: Path) -> dict:
+def load_state(data_dir: Path, notes: Optional[list] = None, *, dry_run: bool = False,
+               now: Optional[datetime] = None) -> dict:
+    """Read data/loop_state.json, never failing on its shape.
+
+    A damaged file (not JSON, not an object, `repos` not an object, entries
+    that are not objects, a bad `report` block) must not stop the loop: the
+    original file is copied aside as loop_state.json.bak-<time> and the damaged
+    part starts fresh, so every repo is simply tried again. Problems inside an
+    otherwise readable repo entry (bad dates, bad counts) are handled where the
+    entry is used (`_retry_due`, `_attempts`)."""
+    notes = notes if notes is not None else []
+    path = data_dir / "loop_state.json"
+    problems: list[str] = []
     try:
-        state = json.loads((data_dir / "loop_state.json").read_text())
-    except (OSError, ValueError):
+        raw = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return {"repos": {}}
+    except OSError as exc:
+        notes.append(f"loop state: could not read it ({one_line(str(exc), 120)}); starting fresh this pass")
+        return {"repos": {}}
+    try:
+        state = json.loads(raw)
+    except ValueError:
+        state, problems = {}, ["not valid JSON"]
+    if not isinstance(state, dict):
+        problems.append(f"top level is a {type(state).__name__}, not an object")
         state = {}
+    if not isinstance(state.get("repos", {}), dict):
+        problems.append(f"'repos' is {type(state['repos']).__name__}, not an object")
+        state["repos"] = {}
     state.setdefault("repos", {})
+    for name in [n for n, e in state["repos"].items() if not isinstance(e, dict)]:
+        problems.append(f"entry for {name} is not an object")
+        del state["repos"][name]
+    for key in ("report", "profile_registry"):
+        if key in state and not isinstance(state[key], dict):
+            problems.append(f"'{key}' is not an object")
+            del state[key]
+    if problems:
+        what = "; ".join(problems)
+        if dry_run:
+            notes.append(f"loop state is damaged ({what}); a real pass would back it up and start those parts fresh")
+        else:
+            stamp = (now or datetime.now().astimezone()).strftime("%Y%m%d-%H%M%S")
+            backup = path.with_name(f"loop_state.json.bak-{stamp}")
+            n = 1
+            while backup.exists():
+                n += 1
+                backup = path.with_name(f"loop_state.json.bak-{stamp}-{n}")
+            backup.write_text(raw, encoding="utf-8")
+            notes.append(f"loop state was damaged ({what}); backed up to {backup.name}, those parts start fresh")
     return state
+
+
+def _retry_due(entry: dict) -> tuple[Optional[datetime], Optional[str]]:
+    """When a failed repo may be tried again. (None, why) means "now": a
+    missing, unreadable or time-zone-less retry time never stops the pass."""
+    raw = entry.get("next_retry_at")
+    if raw is None:
+        return None, "unreadable retry time (missing)"
+    try:
+        due = datetime.fromisoformat(str(raw))
+    except ValueError:
+        return None, f"unreadable retry time ({one_line(str(raw), 40)})"
+    if due.tzinfo is None:
+        return None, f"retry time {one_line(str(raw), 40)} has no time zone"
+    return due, None
+
+
+def _count(value) -> int:
+    """A non-negative whole number from a hand-editable state field (junk = 0)."""
+    try:
+        return max(0, int(value))
+    except (TypeError, ValueError):
+        return 0
+
+
+def _attempts(entry: dict) -> int:
+    return _count(entry.get("attempts", 0))
 
 
 def save_state(data_dir: Path, state: dict) -> None:
@@ -278,10 +350,15 @@ class Loop:
                 result.notes.append("Another loop pass is still running; this one did nothing.")
                 return result
         try:
-            state = load_state(self.data_dir)
+            state = load_state(self.data_dir, result.notes, dry_run=self.dry_run, now=self.now())
             self._register(result)
             for config in list(self.registry.repos):
-                outcome = self._run_repo(config, state)
+                try:
+                    outcome = self._run_repo(config, state)
+                except Exception as exc:  # noqa: BLE001 - last guard: one repo never stops the rest
+                    outcome = RepoOutcome(config.name, status="retrying", step="unexpected",
+                                          error=one_line(f"{type(exc).__name__}: {exc}"))
+                    outcome.note(f"FAILED before its steps ran: {outcome.error}")
                 result.outcomes.append(outcome)
                 self.echo(format_outcome(outcome))
             self._after_repos(result, state)
@@ -324,11 +401,15 @@ class Loop:
         now = self.now()
         report = state.setdefault("report", {})
         report.setdefault("since", self._iso(now))
-        pushed = report.setdefault("pushed", {})
+        if not isinstance(report.get("pushed"), dict):
+            report["pushed"] = {}
+        if not isinstance(report.get("registered"), list):
+            report["registered"] = []
+        pushed = report["pushed"]
         for o in result.outcomes:
             if o.status == "pushed":
-                pushed[o.repo] = pushed.get(o.repo, 0) + o.pushed_commits
-        registered = report.setdefault("registered", [])
+                pushed[o.repo] = _count(pushed.get(o.repo, 0)) + o.pushed_commits
+        registered = report["registered"]
         registered += [f"{c.name} ({c.visibility})" for c in result.registered]
         held = sorted({o.repo for o in result.outcomes if o.status == "held"})
 
@@ -408,10 +489,12 @@ class Loop:
         now = self.now()
         entry = state["repos"].get(config.name)
         if entry:
-            due = datetime.fromisoformat(entry["next_retry_at"])
+            due, problem = _retry_due(entry)
             label = entry.get("status", "retrying")
             last = f"{entry.get('step')}: {entry.get('error')}"
-            if now < due and not self.dry_run:
+            if problem:
+                out.note(f"loop state: {problem} — treated as due now")
+            if due is not None and now < due and not self.dry_run:
                 out.status = label if label == "needs-repair" else "waiting"
                 out.step, out.error = entry.get("step"), entry.get("error")
                 out.note(f"{label} (attempt {entry.get('attempts')}), next try after {due:%m-%d %H:%M} — {last}")
@@ -438,7 +521,7 @@ class Loop:
         now = self.now()
         entry = state["repos"].get(config.name) or {"repo": config.name, "first_seen": self._iso(now), "attempts": 0}
         entry.update(step=step, error=error, last_attempt=self._iso(now))
-        entry["attempts"] = int(entry.get("attempts", 0)) + 1
+        entry["attempts"] = _attempts(entry) + 1
         if entry["attempts"] > MAX_RETRIES:
             entry["status"] = "needs-repair"
             entry["next_retry_at"] = self._iso(now + REPAIR_RECHECK)
@@ -658,23 +741,51 @@ class Loop:
                      "after a secret scan")
             return []
 
+        staged_before = set(self._staged_among(git_repo, keep))  # what a person staged themselves
         git_repo.stage_files(keep)
-        findings = self.scan(git_repo)
+        # Judge only what this commit will hold: a file a person staged by hand
+        # that the loop will not commit is neither unstaged nor a push blocker.
+        keep_set = set(keep)
+        findings = [f for f in self.scan(git_repo) if f.file in keep_set]
         hit_files = sorted({f.file for f in findings})
         if hit_files:
             git_repo.unstage(hit_files)
             self._write_findings(config, findings, "found in uncommitted work; left unstaged")
-        committed = [f for f in keep if f not in hit_files]
-        if not git_repo.has_staged_changes():
+        candidates = [f for f in keep if f not in hit_files]
+        committed = self._staged_among(git_repo, candidates)
+        if not committed:
             return findings
         try:
-            git_repo.run(["commit", "-q", "-m", wip_message(now, committed)])
+            # `git commit --pathspec-from-file` (same as `git commit -- <paths>`)
+            # commits exactly these paths and leaves anything else a person
+            # staged (a picture, a .env, a data file in a private-records repo)
+            # staged and out of the commit. Paths go in on stdin, NUL-separated
+            # and literal, so no file name is read as a pattern and no list is
+            # too long for the command line.
+            done = subprocess.run(
+                ["git", "--literal-pathspecs", "commit", "-q", "-m", wip_message(now, committed),
+                 "--pathspec-from-file=-", "--pathspec-file-nul"],
+                cwd=git_repo.path, input="\0".join(committed), capture_output=True, text=True)
+            if done.returncode != 0:
+                raise RuntimeError("git commit failed: " + ((done.stderr or "").strip() or (done.stdout or "").strip()
+                                                            or f"exit code {done.returncode}"))
         except RuntimeError as exc:
-            git_repo.unstage(committed)  # leave the tree exactly as we found it
+            # leave the index as we found it: unstage only what the loop staged
+            git_repo.unstage([p for p in committed if p not in staged_before])
             raise StepFailure("commit", one_line(str(exc)))
         out.committed_files = len(committed)
         out.note(f"auto-committed {len(committed)} file(s)")
         return findings
+
+    @staticmethod
+    def _staged_among(git_repo: GitRepo, paths: list[str]) -> list[str]:
+        """Of `paths`, those whose staged content differs from HEAD, in order."""
+        staged: set[str] = set()
+        for start in range(0, len(paths), 100):
+            out = git_repo.run(["--literal-pathspecs", "diff", "--cached", "--name-only", "--no-renames", "-z",
+                                "--", *paths[start:start + 100]], check=False).stdout
+            staged.update(p for p in out.split("\0") if p)
+        return [p for p in paths if p in staged]
 
     def _write_findings(self, config: RepoConfig, findings: list[Finding], context: str) -> None:
         if self.dry_run or not findings:

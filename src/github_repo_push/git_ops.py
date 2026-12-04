@@ -110,13 +110,15 @@ class GitRepo:
         return paths
 
     def stage_files(self, paths: list[str]) -> None:
+        # literal: these are real file names, never patterns ('notes*' must not
+        # also stage 'notes.png')
         for start in range(0, len(paths), 100):
-            self.run(["add", "--"] + paths[start:start + 100])
+            self.run(["--literal-pathspecs", "add", "--"] + paths[start:start + 100])
 
     def unstage(self, paths: list[str]) -> None:
         """Take paths back out of the index; the files themselves stay as they are."""
         for start in range(0, len(paths), 100):
-            self.run(["reset", "-q", "--"] + paths[start:start + 100], check=False)
+            self.run(["--literal-pathspecs", "reset", "-q", "--"] + paths[start:start + 100], check=False)
 
     def operation_in_progress(self) -> Optional[str]:
         """A merge/rebase/cherry-pick someone left half done, or a live index lock."""

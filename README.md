@@ -80,12 +80,15 @@ in the loop. One pass, run hourly by launchd:
 2. **Every repo on its own** (one failure never stops the next):
    - **WIP auto-commit** when uncommitted work is 2+ hours old and nothing
      was touched for 30 minutes: `WIP auto-commit <date>` listing the files.
-     Ignore rules apply; the staged files are secret-scanned first and a hit
-     is unstaged, written to `reports/loop_secret_findings_<date>.md` (type,
+     Ignore rules apply; the files about to be committed are secret-scanned
+     first and a hit is unstaged, written to `reports/loop_secret_findings_<date>.md` (type,
      file, line — never the value) and that repo is not pushed. Never
      auto-committed: pictures/recordings/office files (they can't be scanned
      and may show real data), nested repos/worktrees, files over 50 MB, and in
-     repos holding private records anything that isn't source code.
+     repos holding private records anything that isn't source code. The commit
+     holds exactly the files that passed (`git commit --pathspec-from-file`,
+     names taken literally) and its message lists exactly those; anything a
+     person staged by hand that the rules hold back stays staged and out of it.
    - **README** (never fatal): a missing README.md is created with *What it
      is* (two plain sentences), *How to run it*, *Status* and *Screenshots*.
      An existing README keeps every hand-written word; only text between
@@ -109,7 +112,10 @@ in the loop. One pass, run hourly by launchd:
      `data/loop_state.json` as `{repo, step, error, first_seen, attempts}`,
      retried after 1 h, 2 h and 4 h, then marked **needs-repair** and rechecked
      once a day; success clears the entry. A hook with a shell syntax error is
-     named as such.
+     named as such. A damaged state file never stops a pass: an unreadable
+     file is copied to `data/loop_state.json.bak-<time>` and starts fresh, and
+     an entry with a missing, unreadable or time-zone-less retry time is
+     simply tried now (noted on that repo).
 3. **Profile page.** When a public repo is added, a public repo's description
    changes, or a repo turns private in the registry, `Panbear1983/Panbear1983`
    is updated (regenerated from config if the live page still matches it,
