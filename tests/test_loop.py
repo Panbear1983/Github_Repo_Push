@@ -86,7 +86,8 @@ class IndependenceTests(LoopTestBase):
         self.assertEqual(out["A_Broken"].status, "retrying")
         self.assertEqual(out["A_Broken"].step, "push")
         self.assertEqual(out["B_Good"].status, "pushed")
-        self.assertEqual(self.ws.origin_head("B_Good"), head)
+        self.assertEqual(self.ws.origin_head("B_Good"), git(good, "rev-parse", "HEAD"))
+        self.assertIn(head, git(good, "log", "--format=%H"))
 
     def test_unexpected_crash_in_one_repo_is_contained(self):
         self.ws.make_repo("A_Crashy")
@@ -106,7 +107,8 @@ class IndependenceTests(LoopTestBase):
             Loop._steps = original
         self.assertEqual(out["A_Crashy"].step, "unexpected")
         self.assertIn("kaboom", out["A_Crashy"].error)
-        self.assertEqual(self.ws.origin_head("B_Fine"), head)
+        self.assertEqual(self.ws.origin_head("B_Fine"), git(good, "rev-parse", "HEAD"))
+        self.assertIn(head, git(good, "log", "--format=%H"))
 
     def test_missing_folder_is_recorded_not_fatal(self):
         work = self.ws.make_repo("Gone")

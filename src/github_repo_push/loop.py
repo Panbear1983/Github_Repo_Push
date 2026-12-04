@@ -37,7 +37,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Callable, Optional
 
-from github_repo_push import discover, profile_sync, readme_intro, screenshots, sensitive
+from github_repo_push import discover, profile_sync, project_card, readme_intro, screenshots, sensitive
 from github_repo_push.git_ops import GitRepo
 from github_repo_push.ignore import filter_paths
 from github_repo_push.models import PushStatus, RepoConfig
@@ -441,9 +441,64 @@ class Loop:
                           "_Pictures are added here automatically._", screenshots.BLOCK_END])
 
     def _pictures(self, config: RepoConfig, git_repo: GitRepo, out: RepoOutcome,
-                  text: Optional[str]) -> tuple[Optional[str], list[str], Optional[str]]:
-        """Pictures for the README (E). Returns (readme text, extra paths to commit, note)."""
-        return text, [], None
+                  text: str) -> tuple[str, list[str], Optional[str]]:
+        """Pictures for the README (E). Returns (README text, picture paths to commit, note).
+
+        Every repo gets a picture. A repo with its own `.ghrp/screenshots.py`
+        that passes the real-data check gets its demo-data scenes; every other
+        repo — and every repo holding private records that has no such script —
+        gets the project-map card. No approval wait for either: both are
+        safe by construction (Peter 2026-12-04; his 2026-10-15 no-real-data
+        rule still decides what may be drawn)."""
+        kind, problem = choose_pictures(config)
+        if problem:
+            out.note(f"{problem} — using the project-map card instead")
+        if kind == "demo-scenes":
+            done = self._scene_pictures(config, text)
+            if done is not None:
+                return done
+        return self._card_pictures(config, git_repo, out, text)
+
+    def _scene_pictures(self, config: RepoConfig, text: str) -> Optional[tuple[str, list[str], str]]:
+        label = "demo-data scenes from .ghrp/screenshots.py"
+        if self.dry_run:
+            waiting = screenshots.load_drafts(self.data_dir, config.name)
+            extra = f"; {len(waiting.shots)} waiting picture(s) would be published" if waiting else ""
+            return text, [], f"pictures: {label} (retaken when the code changes, published without approval){extra}"
+        refreshed = screenshots.refresh(config, self.data_dir)
+        if refreshed.status == "error":
+            if screenshots._published_paths(screenshots.extract_block(text)):
+                return text, [], f"pictures: scene capture failed ({refreshed.message}); kept the published ones"
+            return None  # nothing published yet: fall back to the card
+        drafts = screenshots.load_drafts(self.data_dir, config.name)
+        if not drafts:
+            return text, [], f"pictures: {label}, up to date"
+        new_text, paths = screenshots.place_drafts(config, drafts, text, note=screenshots.LOOP_NOTE)
+        screenshots.discard(self.data_dir, config.name)
+        return new_text, paths, f"pictures: published {len(drafts.shots)} {label}"
+
+    def _card_pictures(self, config: RepoConfig, git_repo: GitRepo, out: RepoOutcome,
+                       text: str) -> tuple[str, list[str], str]:
+        label = "project-map card (folder names only" + (", top level only: private records)" if out.sensitive else ")")
+        files = readme_intro.committed_files(git_repo)
+        svg = project_card.build(files, text, config.repo_name.replace("_", " "), out.sensitive)
+        rel = f"{screenshots.PUBLISHED_DIR.as_posix()}/{project_card.CARD_FILE}"
+        target = git_repo.path / rel
+        shot = screenshots.Shot(project_card.CARD_NAME, project_card.CAPTION, str(target))
+        old_paths = screenshots._published_paths(screenshots.extract_block(text))
+        new_text = screenshots.apply_block(text, screenshots.render_block([shot], note=project_card.NOTE))
+        svg_changed = not target.exists() or target.read_text(encoding="utf-8", errors="replace") != svg
+        if not svg_changed and new_text == text:
+            return text, [], f"pictures: {label}, up to date"
+        stale = [p for p in old_paths if p != rel and p.startswith(f"{screenshots.PUBLISHED_DIR.as_posix()}/")]
+        if self.dry_run:
+            return new_text, [rel] if svg_changed else [], f"pictures: would draw the {label}"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if svg_changed:
+            target.write_text(svg, encoding="utf-8")
+        for path in stale:
+            (git_repo.path / path).unlink(missing_ok=True)
+        return new_text, [rel] + stale, f"pictures: {label}"
 
     # -- step 1: WIP auto-commit --
     def _commit_step(self, config: RepoConfig, git_repo: GitRepo, out: RepoOutcome) -> list[Finding]:
@@ -576,6 +631,17 @@ class Loop:
         rng = f"{ref}..HEAD" if git_repo.get_commit_hash(ref) else "HEAD"
         out = git_repo.run(["rev-list", "--count", rng], check=False).stdout.strip()
         return int(out) if out.isdigit() else 0
+
+
+def choose_pictures(config: RepoConfig) -> tuple[str, Optional[str]]:
+    """'demo-scenes' or 'project-map', plus why a scene script was refused.
+    There is no third kind: nothing that could show real data is ever drawn."""
+    if screenshots.has_scenes(config):
+        problem = screenshots.scene_script_problem(config)
+        if problem is None:
+            return "demo-scenes", None
+        return "project-map", problem
+    return "project-map", None
 
 
 def format_outcome(o: RepoOutcome) -> str:

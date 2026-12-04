@@ -94,6 +94,35 @@ def has_scenes(config: RepoConfig) -> bool:
     return (config.get_full_local_path() / SCENE_SCRIPT).is_file()
 
 
+# A scene script must build its own demo data. These are the ways a script
+# could reach real data instead; any of them and the engine refuses to run it
+# (pictures can't be secret-scanned, so this check is the guard).
+_REAL_DATA_SIGNS = (
+    (r"\.env\b", "reads a .env file"),
+    (r"os\.environ|getenv\(", "reads environment variables, where keys live"),
+    (r"Path\.home\(\)|expanduser\(|[\"']~/", "reads files from the home folder"),
+    (r"[\"']/Users/", "reads a fixed path on this Mac"),
+    (r"sqlite3|\.sqlite3?\b|\.db[\"']", "opens a database file"),
+    (r"read_csv|read_excel|\.csv[\"']|\.xlsx?[\"']", "reads spreadsheet or CSV files"),
+    (r"\bkeyring\b|security find-", "reads the keychain"),
+    (r"\bimport requests\b|\brequests\.(get|post|put|patch|delete|request|Session)\(|urllib\.request|\bhttpx\.",
+     "fetches live data from the network"),
+    (r"GHRP_CONFIG_DIR|GHRP_DATA_DIR", "reads the real ghrp registry or data"),
+)
+
+
+def scene_script_problem(config: RepoConfig) -> Optional[str]:
+    """Why a repo's scene script may not run (None = it looks demo-only)."""
+    try:
+        text = (config.get_full_local_path() / SCENE_SCRIPT).read_text(encoding="utf-8", errors="replace")
+    except OSError as exc:
+        return f"scene script unreadable: {exc}"
+    for pattern, why in _REAL_DATA_SIGNS:
+        if re.search(pattern, text):
+            return f"scene script refused: it {why}"
+    return None
+
+
 def load_drafts(data_dir: Path, repo: str) -> Optional[DraftSet]:
     manifest = _drafts_dir(data_dir, repo) / "manifest.json"
     try:
@@ -222,17 +251,27 @@ def capture(config: RepoConfig, out_dir: Path) -> list[Shot]:
 
 # ---- README block ----------------------------------------------------------
 
-def render_block(shots: list[Shot]) -> str:
+DEFAULT_NOTE = ("> Taken automatically from demo data by the push tool's screenshot engine,"
+                " and published only after review.")
+LOOP_NOTE = ("> Taken automatically from demo data by the push tool's screenshot engine — "
+             "never from real data.")
+
+
+def _rel(shot: Shot) -> str:
+    suffix = Path(shot.png).suffix or ".png"
+    return f"{PUBLISHED_DIR.as_posix()}/{shot.name}{suffix}"
+
+
+def render_block(shots: list[Shot], note: Optional[str] = None) -> str:
     lines = [
         BLOCK_START,
         "## Screenshots",
         "",
-        "> Taken automatically from demo data by the push tool's screenshot engine,"
-        " and published only after review.",
+        note or DEFAULT_NOTE,
         "",
     ]
     for shot in shots:
-        rel = f"{PUBLISHED_DIR.as_posix()}/{shot.name}.png"
+        rel = _rel(shot)
         alt = shot.caption or shot.name
         lines += [f"![{alt}]({rel})", ""]
         if shot.caption:
@@ -273,7 +312,7 @@ def _is_identical(config: RepoConfig, shots: list[Shot]) -> bool:
     root = config.get_full_local_path()
     readme = root / README
     current = readme.read_text(encoding="utf-8") if readme.exists() else ""
-    if extract_block(current) != render_block(shots):
+    if extract_block(current) not in (render_block(shots), render_block(shots, LOOP_NOTE)):
         return False
     for shot in shots:
         published = root / PUBLISHED_DIR / f"{shot.name}.png"
@@ -289,6 +328,9 @@ def refresh(config: RepoConfig, data_dir: Path, force: bool = False) -> RefreshR
     from what's published. Never touches the repo itself."""
     if not has_scenes(config):
         return RefreshResult(config.name, "no-scenes")
+    problem = scene_script_problem(config)
+    if problem:
+        return RefreshResult(config.name, "error", problem)
 
     state = _load_state(data_dir)
     fp = fingerprint(config)
@@ -323,6 +365,26 @@ def refresh(config: RepoConfig, data_dir: Path, force: bool = False) -> RefreshR
         return RefreshResult(config.name, "drafted", f"{len(kept)} new picture(s) waiting for approval")
 
 
+def place_drafts(config: RepoConfig, drafts: DraftSet, readme_text: str,
+                 note: Optional[str] = None) -> tuple[str, list[str]]:
+    """Copy a draft set into docs/screenshots/ and return (new README text,
+    paths touched). Only pictures this engine published before (listed in the
+    old block) are ever removed — nothing else under docs/ is touched."""
+    root = config.get_full_local_path()
+    old_paths = set(_published_paths(extract_block(readme_text)))
+    new_paths = set()
+    (root / PUBLISHED_DIR).mkdir(parents=True, exist_ok=True)
+    for shot in drafts.shots:
+        rel = _rel(shot)
+        shutil.copyfile(shot.png, root / rel)
+        new_paths.add(rel)
+    for stale in old_paths - new_paths:
+        target = root / stale
+        if target.is_file() and Path(stale).parent == PUBLISHED_DIR:
+            target.unlink()
+    return apply_block(readme_text, render_block(drafts.shots, note)), sorted(old_paths | new_paths)
+
+
 def approve(config: RepoConfig, data_dir: Path, syncer) -> tuple[bool, str]:
     """Publish a repo's drafts: write PNGs + README block, commit exactly those
     paths, push through Syncer.push_repo (secret scan, behind/diverged refusal)."""
@@ -343,22 +405,7 @@ def approve(config: RepoConfig, data_dir: Path, syncer) -> tuple[bool, str]:
 
     readme = root / README
     current = readme.read_text(encoding="utf-8") if readme.exists() else f"# {config.name}\n"
-    old_paths = set(_published_paths(extract_block(current)))
-    new_paths = set()
-
-    (root / PUBLISHED_DIR).mkdir(parents=True, exist_ok=True)
-    for shot in drafts.shots:
-        rel = f"{PUBLISHED_DIR.as_posix()}/{shot.name}.png"
-        shutil.copyfile(shot.png, root / rel)
-        new_paths.add(rel)
-    # Only pictures this engine published before (listed in the old block) are
-    # ever removed — nothing else under docs/ is touched.
-    for stale in old_paths - new_paths:
-        target = root / stale
-        if target.is_file() and Path(stale).parent == PUBLISHED_DIR:
-            target.unlink()
-
-    readme.write_text(apply_block(current, render_block(drafts.shots)), encoding="utf-8")
+    readme.write_text(place_drafts(config, drafts, current)[0], encoding="utf-8")
     git_repo.run(["add", "-A", "--", *touched])
     if not git_repo.commit("Update README screenshots"):
         discard(data_dir, config.name)
