@@ -84,9 +84,16 @@ class GitRepo:
     def add_all(self) -> None:
         self.run(["add", "-A"])
 
-    def list_dirty_files(self) -> list[str]:
-        """List modified/untracked/deleted paths (porcelain -z, rename-safe)."""
-        result = self.run(["status", "--porcelain=v1", "-z"])
+    def list_dirty_files(self, untracked_all: bool = False) -> list[str]:
+        """List modified/untracked/deleted paths (porcelain -z, rename-safe).
+
+        `untracked_all` lists every file inside a new folder instead of the
+        folder itself, so ignore rules can be applied file by file.
+        """
+        args = ["status", "--porcelain=v1", "-z"]
+        if untracked_all:
+            args.append("--untracked-files=all")
+        result = self.run(args)
         paths: list[str] = []
         fields = result.stdout.split("\0")
         i = 0
@@ -106,6 +113,24 @@ class GitRepo:
         for start in range(0, len(paths), 100):
             self.run(["add", "--"] + paths[start:start + 100])
 
+    def unstage(self, paths: list[str]) -> None:
+        """Take paths back out of the index; the files themselves stay as they are."""
+        for start in range(0, len(paths), 100):
+            self.run(["reset", "-q", "--"] + paths[start:start + 100], check=False)
+
+    def operation_in_progress(self) -> Optional[str]:
+        """A merge/rebase/cherry-pick someone left half done, or a live index lock."""
+        git_dir = self.run(["rev-parse", "--git-dir"], check=False).stdout.strip()
+        if not git_dir:
+            return None
+        root = (self.path / git_dir) if not Path(git_dir).is_absolute() else Path(git_dir)
+        for marker, label in (("MERGE_HEAD", "a merge"), ("rebase-merge", "a rebase"),
+                              ("rebase-apply", "a rebase"), ("CHERRY_PICK_HEAD", "a cherry-pick"),
+                              ("REVERT_HEAD", "a revert"), ("index.lock", "another git command")):
+            if (root / marker).exists():
+                return label
+        return None
+
     def has_staged_changes(self) -> bool:
         result = self.run(["diff", "--cached", "--quiet"], check=False)
         return result.returncode != 0
@@ -117,12 +142,15 @@ class GitRepo:
         self.run(["commit", "-m", message])
         return True
 
-    def push(self, remote: str = "origin", branch: str = "main", force: bool = False) -> None:
+    def push(self, remote: str = "origin", branch: str = "main", force: bool = False,
+             capture: bool = False) -> None:
+        """`capture` keeps git's own error text (e.g. a hook's message) in the
+        raised error instead of letting it go straight to the terminal."""
         args = ["push"]
         if force:
             args.append("--force-with-lease")
         args.extend([remote, branch])
-        self.run(args, capture=False)
+        self.run(args, capture=capture)
 
     def fetch(self, remote: str = "origin") -> None:
         self.run(["fetch", remote], check=False)

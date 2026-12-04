@@ -102,6 +102,10 @@ class Syncer:
         if registry.push_rules and registry.push_rules.defaults:
             owner = registry.push_rules.defaults.get("owner", "Panbear1983")
         self.github_api = get_github_api(owner)
+        # The loop turns these off: it reports to Jarvis only (no Telegram
+        # alert from inside the scan) and wants git's error text for its log.
+        self.alerts = True
+        self.capture_push_output = False
 
     def check_repo_state(self, config: RepoConfig) -> RepoState:
         """Check current state of a repo (local + remote)."""
@@ -186,10 +190,11 @@ class Syncer:
         )
         if result.returncode != 0:
             detail = ((result.stdout or "") + (result.stderr or "")).strip()
-            try:
-                send_secret_alert(repo_name or git_repo.path.name, branch, detail, self.data_dir)
-            except Exception:
-                pass
+            if self.alerts:
+                try:
+                    send_secret_alert(repo_name or git_repo.path.name, branch, detail, self.data_dir)
+                except Exception:
+                    pass
             raise RuntimeError(f"Secret-scan guardrail blocked push:\n{detail}")
 
     def push_repo(
@@ -308,7 +313,10 @@ class Syncer:
                     record.message = f"Would push ({sync.value})"
             else:
                 self._secret_scan(git_repo, config.push_branch, repo_name=config.name)
-                git_repo.push("origin", config.push_branch, force=force)
+                if self.capture_push_output:
+                    git_repo.push("origin", config.push_branch, force=force, capture=True)
+                else:
+                    git_repo.push("origin", config.push_branch, force=force)
                 record.status = PushStatus.SUCCESS
 
                 # Surgical per-push profile entry (opt-in via --update-profile)

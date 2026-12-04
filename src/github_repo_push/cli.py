@@ -20,6 +20,8 @@ DATA_DIR = Path(
         Path.home() / ".hermes" / "profiles" / "orchestrator" / "github_repo_push" / "data",
     )
 )
+# Loop findings (secret-scan hits) land here; gitignored, never published.
+REPORTS_DIR = Path(os.environ.get("GHRP_REPORTS_DIR", _REPO_ROOT / "reports"))
 
 
 @click.group()
@@ -505,6 +507,39 @@ def reconcile(as_json, prune):
 
     if result.error or (result.orphaned and not prune):
         raise SystemExit(1)
+
+
+@cli.command(name="loop")
+@click.option("--dry-run", is_flag=True, help="Print the per-repo plan; change, commit, push and send nothing.")
+@click.option("--install", "show_install", is_flag=True,
+              help="Print the hourly launchd job and how to load it (installs nothing).")
+@click.option("--base", "base_dir", default=str(Path.home() / "GitHub"), show_default=True,
+              help="Folder whose git repos get auto-registered.")
+def loop_cmd(dry_run, show_install, base_dir):
+    """The closed loop: register new repos, commit stale work, push every repo.
+
+    Every registered repo is handled on its own: work left uncommitted for 2+
+    hours (and untouched for 30 minutes) is committed as 'WIP auto-commit',
+    then pushed through the same guarded path as `push` (secret scan, no
+    force). Tests and builds never block a push; a secret hit, a network
+    failure or a refused push stops only that repo, which is retried after
+    1h, 2h and 4h and then listed as needs-repair. Reports go to Jarvis only.
+    """
+    from github_repo_push import loop_routine
+    from github_repo_push.loop import Loop, format_result
+
+    if show_install:
+        click.echo(loop_routine.install_text(_REPO_ROOT), nl=False)
+        return
+    os.environ.setdefault("GIT_TERMINAL_PROMPT", "0")
+    registry = Registry(CONFIG_DIR)
+    registry.load()
+    syncer = Syncer(registry, DATA_DIR)
+    runner = Loop(registry, syncer, DATA_DIR, REPORTS_DIR, Path(base_dir).expanduser(),
+                  dry_run=dry_run, echo=click.echo)
+    result = runner.run()
+    click.echo("")
+    click.echo(format_result(result))
 
 
 def _refresh_screenshot_drafts(registry, capture: bool = True) -> str:
