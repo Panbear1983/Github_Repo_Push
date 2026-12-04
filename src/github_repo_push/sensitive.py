@@ -35,14 +35,25 @@ DEFAULT_SENSITIVE_PATTERNS = (
     "salary", "rental", "realestate", "real_estate", "resume", "family",
 )
 
-# Files that look like records rather than code. In a sensitive repo the loop
-# never auto-commits these; they are listed as "held" for a person to decide.
-DATA_LIKE_SUFFIXES = frozenset({
-    ".csv", ".tsv", ".xlsx", ".xls", ".xlsm", ".numbers", ".ods", ".json", ".jsonl",
-    ".pdf", ".ofx", ".qfx", ".qif", ".parquet", ".pkl", ".pickle", ".feather",
-    ".db", ".sqlite", ".sqlite3", ".txt", ".docx", ".doc", ".png", ".jpg", ".jpeg",
-    ".heic", ".zip",
+# Pictures, recordings and documents can't be secret-scanned and may show real
+# data, so the loop never auto-commits them in ANY repo (Peter's 2026-10-15
+# rule: pictures must never show real data). A person commits them on purpose.
+MEDIA_SUFFIXES = frozenset({
+    ".png", ".jpg", ".jpeg", ".gif", ".webp", ".heic", ".bmp", ".tif", ".tiff", ".svg",
+    ".pdf", ".mov", ".mp4", ".m4v", ".mp3", ".m4a", ".wav", ".aiff", ".ogg", ".opus",
+    ".docx", ".doc", ".pptx", ".key", ".pages", ".numbers", ".xlsx", ".xls", ".zip",
 })
+
+# In a repo holding private records only source code is auto-committed; notes,
+# settings, logs and data wait for a person (a trip log or a weekly report is
+# a record, even in Markdown).
+CODE_SUFFIXES = frozenset({
+    ".py", ".sh", ".bash", ".zsh", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".swift",
+    ".go", ".rs", ".rb", ".java", ".kt", ".c", ".h", ".cpp", ".hpp", ".cs", ".php",
+    ".lua", ".css", ".scss", ".html", ".sql", ".r",
+})
+CODE_NAMES = frozenset({"Makefile", "Dockerfile", ".gitignore", "requirements.txt", "pyproject.toml",
+                        "package.json", "setup.cfg", "setup.py"})
 
 # Tag that lets the loop create the GitHub copy of a sensitive repo for the
 # first time, once someone has checked its history holds no private records.
@@ -78,8 +89,22 @@ def is_sensitive(config, push_rules=None) -> bool:
     return is_sensitive_name(names, push_rules)
 
 
-def is_data_like(path: str) -> bool:
-    return PurePosixPath(path).suffix.lower() in DATA_LIKE_SUFFIXES
+def is_media(path: str) -> bool:
+    return PurePosixPath(path).suffix.lower() in MEDIA_SUFFIXES
+
+
+def is_code(path: str) -> bool:
+    p = PurePosixPath(path)
+    return p.name in CODE_NAMES or p.suffix.lower() in CODE_SUFFIXES
+
+
+def hold_reason(path: str, private_records: bool) -> str | None:
+    """Why the loop must not auto-commit this file (None = it may)."""
+    if is_media(path):
+        return "picture/media"
+    if private_records and not is_code(path):
+        return "not code, in a private-records repo"
+    return None
 
 
 def publish_ok(config) -> bool:

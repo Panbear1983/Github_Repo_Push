@@ -292,6 +292,38 @@ class SensitiveRepoTests(LoopTestBase):
         self.assertIn("statement.csv", git(work, "status", "--porcelain"))
         self.assertIn("held back 1 file", " ".join(out["Family_Budget_Dashboard"].lines))
 
+    def test_only_code_is_auto_committed_in_a_private_records_repo(self):
+        work = self.ws.make_repo("Investment_Strategy_Research_2026")
+        (work / "weekly_report.md").write_text("made-up notes\n")
+        (work / "trip.yaml").write_text("when: soon\n")
+        (work / "model.py").write_text("x = 1\n")
+        for f in ("weekly_report.md", "trip.yaml", "model.py"):
+            self.make_old(work / f)
+        out, _ = self.run_loop()
+        self.assertEqual(out["Investment_Strategy_Research_2026"].committed_files, 1)
+        status = git(work, "status", "--porcelain")
+        self.assertIn("weekly_report.md", status)
+        self.assertIn("trip.yaml", status)
+        self.assertNotIn("model.py", status)
+
+    def test_pictures_and_nested_repos_are_never_auto_committed(self):
+        work = self.ws.make_repo("Public_Tool", visibility="public")
+        (work / "docs").mkdir()
+        (work / "docs" / "chat_screenshot.png").write_bytes(b"\x89PNG")
+        (work / "notes.md").write_text("ok\n")
+        nested = work / ".worktrees" / "card1"
+        nested.mkdir(parents=True)
+        git(nested, "init", "-qb", "main")
+        (nested / "x.py").write_text("x = 1\n")
+        for f in (work / "docs" / "chat_screenshot.png", work / "notes.md", nested / "x.py"):
+            self.make_old(f)
+        out, _ = self.run_loop()
+        committed = git(work, "log", "-1", "--grep=WIP", "--name-only", "--format=").split()
+        self.assertEqual(committed, ["notes.md"])
+        lines = " ".join(out["Public_Tool"].lines)
+        self.assertIn("picture/media", lines)
+        self.assertIn("nested repo or worktree", lines)
+
     def test_first_upload_of_a_private_records_repo_waits(self):
         self.ws.make_repo("Travel_Agent", origin=False)
         out, _ = self.run_loop()
@@ -326,6 +358,7 @@ class DryRunTests(LoopTestBase):
         self.assertEqual(git(work, "status", "--porcelain"), "?? later.py")
         self.assertEqual((self.ws.config_dir / "repos.yaml").read_text(), repos_yaml)
         self.assertIsNone(self.state())
+        self.assertFalse((self.ws.data_dir / "push_history.jsonl").exists())
         self.assertFalse(any(self.ws.reports_dir.iterdir()))
 
 

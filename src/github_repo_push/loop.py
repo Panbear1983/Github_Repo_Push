@@ -251,6 +251,7 @@ class Loop:
         # Jarvis gets the report; nobody gets a Telegram alert from inside the scan.
         self.syncer.alerts = False
         self.syncer.capture_push_output = True
+        self.syncer.record_history = not dry_run
 
     # -- helpers --
     def _owner(self) -> str:
@@ -607,22 +608,29 @@ class Loop:
         allowed, ignored = filter_paths(dirty, self._ignore_patterns(config))
         root = git_repo.path
         keep, held = [], []
+        reasons: set[str] = set()
         for rel in allowed:
             p = root / rel
-            if out.sensitive and sensitive.is_data_like(rel):
+            if rel.endswith("/") or ".worktrees/" in f"/{rel}" or "/.git/" in f"/{rel}":
+                held.append(rel)  # a nested repo or worktree folder, never a file of this repo
+                reasons.add("nested repo or worktree")
+                continue
+            why = sensitive.hold_reason(rel, out.sensitive)
+            if why:
                 held.append(rel)
+                reasons.add(why)
                 continue
             try:
                 if p.is_file() and p.stat().st_size > MAX_FILE_BYTES:
                     held.append(rel)
+                    reasons.add("over 50 MB")
                     continue
             except OSError:
                 pass
             keep.append(rel)
         if held:
-            reason = "data-like files in a private-records repo, or over 50 MB"
-            out.note(f"held back {len(held)} file(s) ({reason}): {', '.join(held[:5])}"
-                     + (" ..." if len(held) > 5 else ""))
+            out.note(f"held back {len(held)} file(s) for a person ({'; '.join(sorted(reasons))}): "
+                     f"{', '.join(held[:5])}" + (" ..." if len(held) > 5 else ""))
         if not keep:
             if ignored and not held:
                 out.note(f"{len(ignored)} uncommitted file(s), all covered by ignore rules")

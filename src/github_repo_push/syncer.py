@@ -106,6 +106,7 @@ class Syncer:
         # alert from inside the scan) and wants git's error text for its log.
         self.alerts = True
         self.capture_push_output = False
+        self.record_history = True  # the loop's dry run leaves the audit log alone
 
     def check_repo_state(self, config: RepoConfig) -> RepoState:
         """Check current state of a repo (local + remote)."""
@@ -511,6 +512,8 @@ class Syncer:
 
     def _save_history(self, record: PushRecord) -> None:
         """Append push record to history file."""
+        if not self.record_history:
+            return
         self.history_file.parent.mkdir(parents=True, exist_ok=True)
         with open(self.history_file, "a") as f:
             f.write(record.model_dump_json() + "\n")
