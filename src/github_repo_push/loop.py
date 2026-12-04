@@ -37,10 +37,11 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Callable, Optional
 
-from github_repo_push import discover, sensitive
+from github_repo_push import discover, readme_intro, screenshots, sensitive
 from github_repo_push.git_ops import GitRepo
 from github_repo_push.ignore import filter_paths
 from github_repo_push.models import PushStatus, RepoConfig
+from github_repo_push.readme_gen import find_readme, infer_description
 
 MIN_AGE = timedelta(hours=2)          # uncommitted work must be this old ...
 QUIET = timedelta(minutes=30)         # ... and untouched for this long
@@ -334,7 +335,66 @@ class Loop:
         self._push_step(config, git_repo, out, hook_problem)
 
     def _readme_step(self, config: RepoConfig, git_repo: GitRepo, out: RepoOutcome) -> None:
-        """README intro + pictures; added by the README/screenshots steps."""
+        """README intro (C) and pictures (E). Never fatal: a README problem is
+        noted and the push still happens."""
+        try:
+            self._readme(config, git_repo, out)
+        except Exception as exc:  # noqa: BLE001
+            out.note(f"README step skipped: {one_line(str(exc))}")
+
+    def _readme(self, config: RepoConfig, git_repo: GitRepo, out: RepoOutcome) -> None:
+        root = git_repo.path
+        dirty = git_repo.run(["status", "--porcelain", "--", *readme_intro.MANAGED_PATHS],
+                             check=False).stdout.strip()
+        if dirty:
+            out.note("README.md or docs/screenshots has unsaved edits — README left alone this pass")
+            return
+        now = self.now()
+        description = config.profile_description or infer_description(root, config.repo_name)
+        facts = readme_intro.collect_facts(git_repo, config.repo_name.replace("_", " "), description,
+                                           private_records=out.sensitive)
+        existing = find_readme(root)
+        readme = existing or (root / "README.md")
+        if existing is None:
+            text = readme_intro.generated_readme(facts, now, self._pictures_placeholder())
+            action = "create README.md (what it is, how to run it, status, screenshots)"
+        else:
+            original = existing.read_text(encoding="utf-8", errors="replace")
+            text, changed = readme_intro.refresh_intro(original, facts, now)
+            action = "refresh the README's managed intro (code changed since it was written)" if changed else None
+        text, picture_paths, picture_note = self._pictures(config, git_repo, out, text)
+        if picture_note:
+            out.note(picture_note)
+        if existing is not None and text == existing.read_text(encoding="utf-8", errors="replace"):
+            text = None
+        if text is None and not picture_paths:
+            return
+        if action:
+            out.note(("would " if self.dry_run else "") + action)
+        if self.dry_run:
+            return
+        paths = list(picture_paths)
+        if text is not None:
+            readme.write_text(text, encoding="utf-8")
+            paths.append(readme.name)
+        git_repo.run(["add", "-A", "--", *paths])
+        if git_repo.run(["diff", "--cached", "--quiet", "--", *paths], check=False).returncode == 0:
+            return
+        try:
+            git_repo.run(["commit", "-q", "-m", "Update README (ghrp loop)", "--", *paths])
+        except RuntimeError as exc:
+            git_repo.unstage(paths)
+            raise RuntimeError(f"README commit refused: {one_line(str(exc))}")
+        out.note("README committed")
+
+    def _pictures_placeholder(self) -> str:
+        return "\n".join([screenshots.BLOCK_START, "## Screenshots", "",
+                          "_Pictures are added here automatically._", screenshots.BLOCK_END])
+
+    def _pictures(self, config: RepoConfig, git_repo: GitRepo, out: RepoOutcome,
+                  text: Optional[str]) -> tuple[Optional[str], list[str], Optional[str]]:
+        """Pictures for the README (E). Returns (readme text, extra paths to commit, note)."""
+        return text, [], None
 
     # -- step 1: WIP auto-commit --
     def _commit_step(self, config: RepoConfig, git_repo: GitRepo, out: RepoOutcome) -> list[Finding]:

@@ -188,7 +188,7 @@ class CommitTests(LoopTestBase):
         out, _ = self.run_loop()
         self.assertEqual(out["Wip"].status, "pushed")
         self.assertEqual(out["Wip"].committed_files, 2)
-        msg = git(work, "log", "-1", "--format=%B")
+        msg = git(work, "log", "-1", "--grep=WIP auto-commit", "--format=%B")
         self.assertTrue(msg.startswith("WIP auto-commit 2026-12-04 10:00"))
         self.assertIn("- notes.md", msg)
         self.assertIn("- app.py", msg)

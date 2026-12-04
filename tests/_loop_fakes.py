@@ -110,7 +110,7 @@ class Workspace:
         git(work, "init", "-qb", branch)
         git(work, "config", "user.name", "T")
         git(work, "config", "user.email", "t@example.com")
-        for rel, text in (files or {"app.py": "print('hi')\n"}).items():
+        for rel, text in (files or {"app.py": "print('hi')\n", "README.md": f"# {name}\n\nHand-written.\n"}).items():
             p = work / rel
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text(text)
