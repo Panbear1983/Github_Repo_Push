@@ -126,21 +126,13 @@ write_hook_into_dir() {
   fi
 }
 
-ensure_other_tracked_hooks_forwarded() {
-  local src_hp_dir="$1"
-  local dst_hooks_dir="$2"
-  local changed=0
-  [ -d "$src_hp_dir" ] || return 0
-  for h in "$src_hp_dir"/*; do
-    [ -f "$h" ] && [ -x "$h" ] || continue
-    local bname
-    bname="$(basename "$h")"
-    case "$bname" in
-      pre-commit|_*.sh|*.sample) continue ;;
-    esac
-    local dst="$dst_hooks_dir/$bname"
-    local fwd_content
-    fwd_content="$(cat <<EOF
+# The forwarder text lives in its own function on purpose. Building it with a
+# heredoc inside "$(...)" breaks on macOS's bash 3.2: the ")" of the case
+# pattern "/*)" closes the command substitution early, which on 2026-11-26
+# wrote six pre-push hooks with a syntax error (and a stray "EOF" / ")" tail).
+build_forwarder_content() {
+  local bname="$1"
+  cat <<EOF
 #!/bin/bash
 $MARKER
 # Pass-through wrapper for tracked $bname hook.
@@ -155,7 +147,23 @@ if [ -x "\$TARGET" ]; then
   exec "\$TARGET" "\$@"
 fi
 EOF
-)"
+}
+
+ensure_other_tracked_hooks_forwarded() {
+  local src_hp_dir="$1"
+  local dst_hooks_dir="$2"
+  local changed=0
+  [ -d "$src_hp_dir" ] || return 0
+  for h in "$src_hp_dir"/*; do
+    [ -f "$h" ] && [ -x "$h" ] || continue
+    local bname
+    bname="$(basename "$h")"
+    case "$bname" in
+      pre-commit|_*.sh|*.sample) continue ;;
+    esac
+    local dst="$dst_hooks_dir/$bname"
+    local fwd_content
+    fwd_content="$(build_forwarder_content "$bname")"
     if [ ! -f "$dst" ]; then
       printf '%s\n' "$fwd_content" > "$dst"
       chmod +x "$dst"
