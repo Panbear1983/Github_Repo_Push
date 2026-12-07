@@ -510,20 +510,20 @@ def reconcile(as_json, prune):
 
 
 @cli.command(name="loop")
-@click.option("--dry-run", is_flag=True, help="Print the per-repo plan; change, commit, push and send nothing.")
+@click.option("--dry-run", is_flag=True,
+              help="Print, per repo, what a real pass would do; change, commit, push and send nothing.")
 @click.option("--install", "show_install", is_flag=True,
               help="Print the hourly launchd job and how to load it (installs nothing).")
-@click.option("--base", "base_dir", default=str(Path.home() / "GitHub"), show_default=True,
-              help="Folder whose git repos get auto-registered.")
-def loop_cmd(dry_run, show_install, base_dir):
-    """The closed loop: register new repos, commit stale work, push every repo.
+def loop_cmd(dry_run, show_install):
+    """Push already-committed work in the repos named in config/loop_allowlist.txt.
 
-    Every registered repo is handled on its own: work left uncommitted for 2+
-    hours (and untouched for 30 minutes) is committed as 'WIP auto-commit',
-    then pushed through the same guarded path as `push` (secret scan, no
-    force). Tests and builds never block a push; a secret hit, a network
-    failure or a refused push stops only that repo, which is retried after
-    1h, 2h and 4h and then listed as needs-repair. Reports go to Jarvis only.
+    Only the repos listed by name in that file are touched; any other repo,
+    and any new folder in ~/GitHub, is left alone, and no GitHub repo is ever
+    created. Unfinished (uncommitted) work is never committed or pushed.
+    Every push goes through the guarded path (secret scan of every outgoing
+    commit, stricter for repos whose GitHub copy is public; no force). A
+    refused push stops only that repo, which is retried after 1h, 2h and 4h
+    and then listed as needs-repair. Reports go to Jarvis only.
     """
     from github_repo_push import loop_routine
     from github_repo_push.loop import Loop, format_result
@@ -535,8 +535,7 @@ def loop_cmd(dry_run, show_install, base_dir):
     registry = Registry(CONFIG_DIR)
     registry.load()
     syncer = Syncer(registry, DATA_DIR)
-    runner = Loop(registry, syncer, DATA_DIR, REPORTS_DIR, Path(base_dir).expanduser(),
-                  dry_run=dry_run, echo=click.echo)
+    runner = Loop(registry, syncer, DATA_DIR, REPORTS_DIR, dry_run=dry_run, echo=click.echo)
     result = runner.run()
     click.echo("")
     click.echo(format_result(result))

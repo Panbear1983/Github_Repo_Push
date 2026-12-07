@@ -128,7 +128,11 @@ class Workspace:
         return ws
 
     def make_repo(self, name: str, files: Optional[dict] = None, origin: bool = True,
-                  register: bool = True, visibility: str = "private", branch: str = "main") -> Path:
+                  register: bool = True, visibility: str = "private", branch: str = "main",
+                  listed: Optional[bool] = None) -> Path:
+        """A real git repo under the temp ~/GitHub. `listed` (default: same as
+        `register`) also names it in config/loop_allowlist.txt, the only repos
+        the loop touches."""
         work = self.base / name
         work.mkdir()
         git(work, "init", "-qb", branch)
@@ -152,7 +156,15 @@ class Workspace:
                 "default_branch": branch, "push_branch": branch, "visibility": visibility,
             })
             (self.config_dir / "repos.yaml").write_text(yaml.dump(data))
+        if (register if listed is None else listed):
+            self.allow(name)
         return work
+
+    def allow(self, name: str, public: bool = False) -> None:
+        """Add a line to the loop's allowlist file."""
+        path = self.config_dir / "loop_allowlist.txt"
+        old = path.read_text() if path.exists() else ""
+        path.write_text(old + name + (" public" if public else "") + "\n")
 
     def origin_head(self, name: str, branch: str = "main") -> str:
         return git(self.origins / f"{name}.git", "rev-parse", branch, check=False)

@@ -1,5 +1,9 @@
 """Auto-register: every real project under ~/GitHub ends up in the registry.
 
+NOT USED BY `ghrp loop` since 2026-12-07 (card t_fa6610dd): the loop now
+touches only the repos named in config/loop_allowlist.txt and never registers
+anything on its own. Kept as a library for a deliberate, person-run step.
+
 Each loop pass looks at the folders directly under the base directory and adds
 any git repo the registry doesn't know yet. Rules (card t_58047b9c, A):
 

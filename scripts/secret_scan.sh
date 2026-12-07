@@ -13,6 +13,15 @@
 #   SECRETSCAN_FORMAT     "text" (default, for humans) or "tsv" (TYPE<TAB>commit<TAB>file<TAB>line)
 #   SECRETSCAN_ALLOW_FILE allowlist path (default: <repo top>/.secretscan-allow)
 #   SECRETSCAN_ACTION     word used in the verdict line ("Push" by default, "Commit" in the hook)
+#   SECRETSCAN_STRICT     "1" = the stricter scan for repos whose GitHub copy is public
+#                         (`ghrp loop`, card t_fa6610dd). On top of everything below it also
+#                         blocks personal data (e-mail address, Taiwan ID number, Taiwan mobile
+#                         number, payment card number, a path into a Mac's private folders such
+#                         as /Users/<name>/Desktop) and data/document files (spreadsheets,
+#                         databases, PDFs, mail, calendar, contact and bank-export files,
+#                         .netrc/.npmrc/.pypirc, shell history, cookie and token files).
+#                         A data file that is meant to be public needs a rule
+#                         `BLOCKED_FILE <path-regex>` in .secretscan-allow.
 #
 # NEVER PRINTS A SECRET. A finding is reported as TYPE + file + line (+ commit),
 # never the matched text or the line around it. Exits 1 when anything is found.
@@ -34,8 +43,38 @@ if [ "$FORMAT" = "text" ] && [ -t 1 ]; then RED=$'\033[1;31m'; NC=$'\033[0m'; el
 # Placeholder-only templates (.env.example etc.) are carved out by ALLOWED_FILES.
 BLOCKED_FILES='(^|/)\.env($|\.)|(^|/)[^/]*\.pem$|(^|/)[^/]*\.key$|(^|/)id_rsa|(^|/)credentials(/|$)|(^|/)auth\.json$|(^|/)session_state\.json$'
 ALLOWED_FILES='(^|/)\.env\.(example|sample|template|dist)$'
+# Strict scan only (public repos): files that usually hold records, not code.
+# Matched case-insensitively.
+STRICT_BLOCKED_FILES='\.(csv|tsv|xlsx|xlsm|xls|numbers|ods|db|sqlite|sqlite3|ofx|qfx|qif|pdf|docx|doc|pages|eml|msg|mbox|vcf|ics|har|pcap|p12|pfx|kdbx|keychain|keychain-db)$|(^|/)\.(netrc|npmrc|pypirc|pgpass)$|(^|/)\.[a-z]*_history$|(^|/)cookies?\.(txt|json|sqlite)$|(^|/)(tokens?|secrets?)\.(json|ya?ml|toml|txt)$'
+STRICT="${SECRETSCAN_STRICT:-0}"
+[ "$STRICT" = "1" ] || STRICT=0
+
+if [ -z "${SECRETSCAN_ALLOW_FILE:-}" ]; then
+  top="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
+  SECRETSCAN_ALLOW_FILE="$top/.secretscan-allow"
+fi
+[ -f "$SECRETSCAN_ALLOW_FILE" ] || SECRETSCAN_ALLOW_FILE=""
+
+# A strict-only file block can be lifted by a `BLOCKED_FILE <path-regex>` rule
+# in the allow file (visible in review). The always-blocked names above cannot.
+strict_file_allowed() {
+  [ -n "$SECRETSCAN_ALLOW_FILE" ] || return 1
+  LC_ALL=C awk -v f="$1" '
+    { sub(/\r$/, ""); sub(/^[ \t]+/, ""); sub(/[ \t]+$/, "") }
+    /^BLOCKED_FILE[ \t]+/ { re = $0; sub(/^BLOCKED_FILE[ \t]+/, "", re); if (re != "" && f ~ re) { ok = 1; exit } }
+    END { exit ok ? 0 : 1 }' "$SECRETSCAN_ALLOW_FILE"
+}
 
 fail=0
+
+blocked_file() {
+  if [ "$FORMAT" = "tsv" ]; then
+    printf 'BLOCKED_FILE\t-\t%s\t-\n' "$1"
+  else
+    echo "${RED}BLOCKED file (never commit/push $2): $1${NC}"
+  fi
+  fail=1
+}
 
 # 1) filename guard (a filename is not a secret, so it is safe to print)
 if [ -n "${STAGED_FILES:-}" ]; then
@@ -43,22 +82,15 @@ if [ -n "${STAGED_FILES:-}" ]; then
     [ -z "$f" ] && continue
     printf '%s\n' "$f" | grep -qE "$ALLOWED_FILES" && continue
     if printf '%s\n' "$f" | grep -qE "$BLOCKED_FILES"; then
-      if [ "$FORMAT" = "tsv" ]; then
-        printf 'BLOCKED_FILE\t-\t%s\t-\n' "$f"
-      else
-        echo "${RED}BLOCKED file (never commit/push secrets or personal data): $f${NC}"
-      fi
-      fail=1
+      blocked_file "$f" "secrets or personal data"
+    elif [ "$STRICT" = "1" ] && printf '%s\n' "$f" | grep -qiE "$STRICT_BLOCKED_FILES" \
+         && ! strict_file_allowed "$f"; then
+      blocked_file "$f" "data or document files to a public repo"
     fi
   done <<< "$(printf '%s\n' "$STAGED_FILES" | sort -u)"
 fi
 
 # 2) content guard
-if [ -z "${SECRETSCAN_ALLOW_FILE:-}" ]; then
-  top="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
-  SECRETSCAN_ALLOW_FILE="$top/.secretscan-allow"
-fi
-[ -f "$SECRETSCAN_ALLOW_FILE" ] || SECRETSCAN_ALLOW_FILE=""
 
 # The awk program avoids single quotes; \047 is a single quote inside its strings.
 read -r -d '' AWK_PROG <<'AWK'
@@ -123,7 +155,46 @@ function value_ok(type, v, lc) {
     return v ~ /[0-9]/ && v ~ /[A-Z]/ && v ~ /[a-z]/ && entropy(v) >= 4.0
   }
   if (type == "AWS_ACCESS_KEY") return count_re(v, "[0-9]") >= 1
+  if (type == "EMAIL_ADDRESS") return email_ok(v)
+  if (type == "TW_NATIONAL_ID") return v != "A123456789" && twid_ok(v)
+  if (type == "PHONE_NUMBER") return digits_ok(v)
+  if (type == "CARD_NUMBER") return luhn_ok(v)
+  if (type == "PRIVATE_FOLDER_PATH") return tolower(v) !~ /^\/users\/(you|your[a-z_-]*|user|username|name|me|example|someone|x)\//
   return 1
+}
+# ---- strict scan (public repos) helpers -----------------------------------
+function email_ok(v,   lv, at, lp, domain) {
+  lv = tolower(v); at = index(lv, "@")
+  lp = substr(lv, 1, at - 1); domain = substr(lv, at + 1)
+  if (domain ~ /(^|\.)(example\.(com|org|net)|example|invalid|test|localhost|local)$/) return 0
+  if (domain ~ /(^|\.)noreply\.github\.com$/) return 0
+  if (domain ~ /\.(png|jpe?g|gif|svg|webp|ico|py|js|mjs|ts|tsx|md|json|ya?ml|txt|lock|css|html?|sh|toml|cfg|ini|swift|go|rs|rb|java|kt|cpp)$/) return 0
+  if (lp ~ /^(git|noreply|no-reply|donotreply|do-not-reply|you|your|yourname|your[._-]name|name|user|username|someone|me|email|mail|foo|bar|test|john[._-]doe|jane[._-]doe)$/) return 0
+  return 1
+}
+# Taiwan national ID / resident certificate: letter + 9 digits with a check digit
+function twid_ok(v,   order, code, i, sum) {
+  order = "ABCDEFGHJKLMNPQRSTUVXYWZIO"   # letter codes 10..35 in this order
+  code = index(order, substr(v, 1, 1)) + 9
+  if (code < 10) return 0
+  sum = int(code / 10) + (code % 10) * 9
+  for (i = 2; i <= 9; i++) sum += substr(v, i, 1) * (10 - i)
+  sum += substr(v, 10, 1)
+  return sum % 10 == 0
+}
+function digits_ok(v,   d) {
+  d = v; gsub(/[^0-9]/, "", d)
+  if (d ~ /(12345678|23456789|0000000|1111111|2222222|3333333|4444444|5555555|6666666|7777777|8888888|9999999)/) return 0
+  return 1
+}
+function luhn_ok(v,   d, i, n, sum, dig, alt) {
+  d = v; gsub(/[^0-9]/, "", d); n = length(d); sum = 0; alt = 0
+  for (i = n; i >= 1; i--) {
+    dig = substr(d, i, 1) + 0
+    if (alt) { dig *= 2; if (dig > 9) dig -= 9 }
+    sum += dig; alt = !alt
+  }
+  return sum % 10 == 0
 }
 function allowed(type, file,   i) {
   for (i = 1; i <= NALLOW; i++) {
@@ -246,6 +317,18 @@ BEGIN {
   add_rule("ALPACA_KEY_ID",       "(PK|AK)[A-Z0-9]{18,24}", "alnum")
   add_rule("ALPACA_SECRET",       "[A-Za-z0-9/+]{40,48}", "b64")
   FAST_PRE = "(PRIVATE KEY|sk-|rk_live_|github_pat_|gh[pousr]_|AIza|GOCSPX-|[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]:[A-Za-z0-9_-]|xox[abeprs]-|hooks\\.slack\\.com|discord|BSA[A-Za-z0-9_-]|AKIA[0-9A-Z]|ASIA[0-9A-Z]|PK[A-Z0-9][A-Z0-9][A-Z0-9]|AK[A-Z0-9][A-Z0-9][A-Z0-9]|[Aa][Pp][Cc][Aa]|[Aa][Ll][Pp][Aa][Cc][Aa]|[Kk][Ee][Yy]|[Ss][Ee][Cc][Rr][Ee][Tt]|[Tt][Oo][Kk][Ee][Nn]|[Pp][Aa][Ss][Ss][Ww]|[Pp][Ww][Dd]|[Cc][Rr][Ee][Dd][Ee][Nn][Tt][Ii][Aa][Ll]|[Aa][Uu][Tt][Hh][Oo][Rr][Ii][Zz][Aa][Tt][Ii][Oo][Nn])"
+  # ---- strict scan only (public repos): personal data -----------------------
+  if (STRICT == 1) {
+    add_rule("EMAIL_ADDRESS",       "[A-Za-z0-9][A-Za-z0-9._%+-]*@[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)*\\.[A-Za-z][A-Za-z]+", "")
+    add_rule("TW_NATIONAL_ID",      "[A-Z][1289][0-9]{8}", "alnum")
+    add_rule("PHONE_NUMBER",        "\\+886[ -]?9[0-9]{2}[ -]?[0-9]{3}[ -]?[0-9]{3}", "digit")
+    add_rule("PHONE_NUMBER",        "09[0-9]{2}[ -]?[0-9]{3}[ -]?[0-9]{3}", "digit")
+    add_rule("CARD_NUMBER",         "3[47][0-9]{2}[ -]?[0-9]{6}[ -]?[0-9]{5}", "digit")
+    add_rule("CARD_NUMBER",         "[3-6][0-9]{3}[ -]?[0-9]{4}[ -]?[0-9]{4}[ -]?[0-9]{4}", "digit")
+    add_rule("PRIVATE_FOLDER_PATH", "/Users/[A-Za-z0-9._-]+/(Desktop|Documents|Downloads|Pictures|Movies|Music|Library/Mobile Documents|Library/Messages|Library/Mail)", "")
+    add_rule("PRIVATE_FOLDER_PATH", "~/(Desktop|Documents|Downloads)/[^ \t\"\047`]", "")
+    FAST_PRE = substr(FAST_PRE, 1, length(FAST_PRE) - 1) "|@|09[0-9][0-9]|886|[A-Z][1289][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]|[3-6][0-9][0-9][0-9][ -]?[0-9][0-9][0-9][0-9]|/Users/|~/)"
+  }
   # ---- generic: key-like name = long high-entropy literal -------------------
   NAMERE = "(key|secret|token|passw(or)?d|pwd|credential|authorization)[a-z0-9_-]{0,24}|[a-z0-9_][a-z0-9_-]{0,24}(key|secret|token|passw(or)?d|pwd|credential|authorization)[a-z0-9_-]{0,24}"
   # a quote may be JSON-escaped (\" or \') as in .ipynb source lines
@@ -311,7 +394,7 @@ END {
 }
 AWK
 
-"$@" 2>/dev/null | LC_ALL=C awk -v FMT="$FORMAT" -v RED="$RED" -v NC="$NC" -v ALLOWFILE="$SECRETSCAN_ALLOW_FILE" "$AWK_PROG"
+"$@" 2>/dev/null | LC_ALL=C awk -v FMT="$FORMAT" -v RED="$RED" -v NC="$NC" -v ALLOWFILE="$SECRETSCAN_ALLOW_FILE" -v STRICT="$STRICT" "$AWK_PROG"
 codes=("${PIPESTATUS[@]}")
 src_rc=${codes[0]}; awk_rc=${codes[1]}
 if [ "$src_rc" -ne 0 ]; then

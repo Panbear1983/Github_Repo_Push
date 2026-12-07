@@ -1,0 +1,14 @@
+# ghrp loop allowlist: the ONLY repos `ghrp loop` may touch.
+#
+# One repo per line, using its `name` from config/repos.yaml. Add the word
+# `public` after the name when its GitHub copy is public: it then gets the
+# stricter secret scan (personal data and data files as well as keys) before
+# every push. A registry entry with `visibility: public` gets it too.
+#
+# Anything not named here is left alone: no README refresh, no picture, no
+# push. A new folder in ~/GitHub is never added automatically, and the loop
+# never creates a repo on GitHub. A line it cannot read is skipped and
+# reported, so a typo can only leave a repo out.
+#
+# No repo is listed yet (card t_fa6610dd, 2026-12-07): the list is decided by
+# Peter/Jarvis, never guessed. With no names here the loop touches nothing.

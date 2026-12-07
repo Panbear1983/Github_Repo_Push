@@ -28,8 +28,8 @@ class ReadmeLoopBase(unittest.TestCase):
         registry.load()
         syncer = Syncer(registry, self.ws.data_dir)
         syncer.github_api = FakeGitHub()
-        result = Loop(registry, syncer, self.ws.data_dir, self.ws.reports_dir, self.ws.base,
-                      now=self.clock, scan=lambda _r: [], dry_run=dry_run).run()
+        result = Loop(registry, syncer, self.ws.data_dir, self.ws.reports_dir,
+                      now=self.clock, dry_run=dry_run).run()
         return {o.repo: o for o in result.outcomes}
 
 

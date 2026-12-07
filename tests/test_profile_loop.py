@@ -34,8 +34,8 @@ class ProfileLoopTests(unittest.TestCase):
         registry.load()
         syncer = Syncer(registry, self.ws.data_dir)
         syncer.github_api = self.gh
-        return Loop(registry, syncer, self.ws.data_dir, self.ws.reports_dir, self.ws.base,
-                    now=self.clock, scan=lambda _r: [], dry_run=dry_run).run()
+        return Loop(registry, syncer, self.ws.data_dir, self.ws.reports_dir,
+                    now=self.clock, dry_run=dry_run).run()
 
     def live(self):
         return self.gh.get_readme("Panbear1983")

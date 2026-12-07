@@ -1,28 +1,36 @@
-"""ghrp loop — the closed commit-and-push loop (card t_58047b9c, Peter 2026-12-04).
+"""ghrp loop — the push loop for a named list of repos.
 
-Peter: commit and push every repo, even when its build is broken or it "makes
-no sense" — "we can come back and fix it later" — with no human in the loop.
+Built 2026-12-04 (card t_58047b9c) as a loop over every repo in ~/GitHub;
+narrowed 2026-12-07 (card t_fa6610dd, Peter "yes to both") after it put
+Mac-only repos on GitHub and swept unfinished work into a pushed branch:
 
-One pass:
-  1. auto-register every new git repo under ~/GitHub (private by default);
-  2. for EVERY registered repo, independently (one failure never stops the
-     next):
-       a. commit uncommitted work that has sat for 2+ hours with nobody
-          touching it for 30 minutes ("WIP auto-commit <date>"), only files
-          that pass the ignore rules and the secret scan — a hit stays
-          unstaged, is written to reports/, and that repo is not pushed;
-       b. push through the normal guarded path (Syncer.push_repo: secret scan
-          of every outgoing commit, behind/diverged refusal);
-       c. on any failure record data/loop_state.json {repo, step, error,
-          first_seen, attempts}; retry after 1h, 2h, 4h, then mark the repo
-          "needs-repair" (rechecked daily) and carry on.
-     Tests and builds are never run, so they never stop a push. Only a secret
-     hit, a network failure or a refused push (hook, behind, diverged) stops
-     that single repo.
+- The loop touches ONLY the repos named in config/loop_allowlist.txt (see
+  allowlist.py). A new folder in ~/GitHub is never registered, and a repo
+  with no GitHub copy is never created on GitHub.
+- The loop never commits unfinished work: there is no "WIP auto-commit" any
+  more. Uncommitted files are only counted and left where they are. Commits
+  the earlier loop made ("WIP auto-commit ...") that have not gone up yet are
+  held for a person, never pushed by the loop.
+
+One pass, for every repo on the allowlist, independently (one failure never
+stops the next):
+  a. README intro and pictures (generated text and a folder-names-only card
+     or demo-data scenes; README.md and docs/screenshots only, never while a
+     person has unsaved edits there);
+  b. push already-committed work through the normal guarded path
+     (Syncer.push_repo): the secret scan of every outgoing commit is a hard
+     gate, and repos whose GitHub copy is public get the stricter scan
+     (personal data and data files as well as keys); behind/diverged is
+     refused, never forced;
+  c. on any failure record data/loop_state.json {repo, step, error,
+     first_seen, attempts}; retry after 1h, 2h, 4h, then mark the repo
+     "needs-repair" (rechecked daily) and carry on.
+
+`--dry-run` prints, per repo, what a real pass would do (including whether
+the secret scan would let the push through) and changes nothing.
 
 Nothing here messages anyone except Jarvis (see report section), and the
-loop never creates a public GitHub repo or changes an existing one's
-visibility.
+loop never creates a GitHub repo or changes an existing one's visibility.
 """
 
 from __future__ import annotations
@@ -37,19 +45,18 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Callable, Optional
 
-from github_repo_push import discover, profile_sync, project_card, readme_intro, screenshots, sensitive
+from github_repo_push import allowlist as allowlist_mod
+from github_repo_push import profile_sync, project_card, readme_intro, screenshots, sensitive
 from github_repo_push.git_ops import GitRepo
 from github_repo_push.ignore import filter_paths
 from github_repo_push.models import PushStatus, RepoConfig
 from github_repo_push.readme_gen import find_readme, infer_description
 
-MIN_AGE = timedelta(hours=2)          # uncommitted work must be this old ...
-QUIET = timedelta(minutes=30)         # ... and untouched for this long
 RETRY_DELAYS = (timedelta(hours=1), timedelta(hours=2), timedelta(hours=4))
 MAX_RETRIES = len(RETRY_DELAYS)       # then "needs-repair"
 REPAIR_RECHECK = timedelta(hours=24)  # a needs-repair repo is tried again once a day
-MAX_FILE_BYTES = 50 * 1024 * 1024     # GitHub refuses files over 100 MB; stay well clear
-SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "secret_scan.sh"
+# Subject line of the commits the 2026-12-04 loop made of unfinished work.
+OLD_WIP_SUBJECT = "WIP auto-commit"
 
 
 @dataclass
@@ -65,11 +72,11 @@ class RepoOutcome:
     repo: str
     status: str = "ok"  # ok | pushed | waiting | retrying | needs-repair | held | skipped | disabled
     lines: list[str] = field(default_factory=list)
-    committed_files: int = 0
     pushed_commits: int = 0
     step: Optional[str] = None
     error: Optional[str] = None
     sensitive: bool = False
+    strict: bool = False  # public GitHub copy: the stricter secret scan
 
     def note(self, text: str) -> None:
         self.lines.append(text)
@@ -78,8 +85,9 @@ class RepoOutcome:
 @dataclass
 class LoopResult:
     dry_run: bool
-    registered: list[RepoConfig] = field(default_factory=list)
-    skipped_folders: list = field(default_factory=list)
+    allowlist: Optional[allowlist_mod.Allowlist] = None
+    left_alone: list[str] = field(default_factory=list)       # registered, not on the allowlist
+    not_registered: list[str] = field(default_factory=list)   # on the allowlist, not in the registry
     outcomes: list[RepoOutcome] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
 
@@ -97,32 +105,6 @@ class StepFailure(Exception):
 def one_line(text: Optional[str], limit: int = 220) -> str:
     flat = re.sub(r"\s+", " ", (text or "").strip())
     return flat if len(flat) <= limit else flat[: limit - 1].rstrip() + "…"
-
-
-def _age(delta: timedelta) -> str:
-    minutes = int(delta.total_seconds() // 60)
-    if minutes < 120:
-        return f"{minutes} min"
-    return f"{minutes // 60} h"
-
-
-# ---- secret scan of the files about to be committed -------------------------
-
-def scan_staged(git_repo: GitRepo) -> list[Finding]:
-    """Run the shared scanner over what is staged. Returns findings (never values)."""
-    staged = git_repo.run(["diff", "--cached", "--name-only", "--diff-filter=d"], check=False).stdout
-    env = os.environ.copy()
-    env.update({"STAGED_FILES": staged, "SECRETSCAN_FORMAT": "tsv", "SECRETSCAN_ACTION": "Commit"})
-    result = subprocess.run(["bash", str(SCRIPT), "git", "diff", "--cached", "--no-color"],
-                            cwd=git_repo.path, env=env, capture_output=True, text=True)
-    findings = []
-    for row in (result.stdout or "").splitlines():
-        parts = row.split("\t")
-        if len(parts) == 4 and parts[0] != "SUPPRESSED":
-            findings.append(Finding(type=parts[0], commit=parts[1], file=parts[2], line=parts[3]))
-    if result.returncode != 0 and not findings:
-        raise StepFailure("scan", "secret scan could not run: " + one_line(result.stdout + result.stderr))
-    return findings
 
 
 def hook_syntax_problem(git_repo: GitRepo) -> Optional[str]:
@@ -186,9 +168,6 @@ def daily_summary(report: dict, repair: list, held: list) -> str:
         lines.append(f"Pushed {len(pushed)} repo(s): " + ", ".join(parts) + ".")
     else:
         lines.append("Pushed: nothing new.")
-    registered = report.get("registered") or []
-    lines.append(f"Auto-registered {len(registered)}: " + ", ".join(registered) + "." if registered
-                 else "Auto-registered: none.")
     if repair:
         lines.append(f"Needs repair ({len(repair)}):")
         lines += [f"- {name}: {e.get('step')} — {one_line(e.get('error'), 160)} "
@@ -197,17 +176,7 @@ def daily_summary(report: dict, repair: list, held: list) -> str:
     else:
         lines.append("Needs repair: none.")
     if held:
-        lines.append("Held before their first upload (private records; check history, then add tag "
-                     f"'{sensitive.PUBLISH_OK_TAG}'): " + ", ".join(held) + ".")
-    return "\n".join(lines)
-
-
-def wip_message(when: datetime, files: list[str]) -> str:
-    lines = [f"WIP auto-commit {when:%Y-%m-%d %H:%M}", "",
-             "Committed by the ghrp loop: these changes sat uncommitted for over 2 hours.", "", "Files:"]
-    lines += [f"- {f}" for f in files[:60]]
-    if len(files) > 60:
-        lines.append(f"- ... and {len(files) - 60} more")
+        lines.append("Held for a person (the loop log says why): " + ", ".join(held) + ".")
     return "\n".join(lines)
 
 
@@ -305,18 +274,18 @@ def save_state(data_dir: Path, state: dict) -> None:
 # ---- the loop ------------------------------------------------------------------
 
 class Loop:
-    def __init__(self, registry, syncer, data_dir: Path, reports_dir: Path, base_dir: Path, *,
+    def __init__(self, registry, syncer, data_dir: Path, reports_dir: Path, *,
+                 allowlist_path: Optional[Path] = None,
                  now: Optional[Callable[[], datetime]] = None,
-                 scan: Optional[Callable[[GitRepo], list[Finding]]] = None,
                  wake: Optional[Callable[[str], bool]] = None,
                  dry_run: bool = False, echo: Optional[Callable[[str], None]] = None):
         self.registry = registry
         self.syncer = syncer
         self.data_dir = data_dir
         self.reports_dir = reports_dir
-        self.base_dir = base_dir
+        self.allowlist_path = allowlist_path or allowlist_mod.path_for(Path(registry.config_dir))
+        self.allowlist = allowlist_mod.Allowlist(path=self.allowlist_path)
         self.now = now or (lambda: datetime.now().astimezone())
-        self.scan = scan or scan_staged
         self.wake = wake or wake_jarvis
         self.dry_run = dry_run
         self.echo = echo or (lambda _line: None)
@@ -336,6 +305,10 @@ class Loop:
     def _iso(self, when: datetime) -> str:
         return when.isoformat(timespec="seconds")
 
+    def _strict(self, config: RepoConfig) -> bool:
+        """The stricter scan: the allowlist marks it public, or the registry says public."""
+        return self.allowlist.marked_public(config.name) or config.visibility == "public"
+
     # -- entry point --
     def run(self) -> LoopResult:
         result = LoopResult(dry_run=self.dry_run)
@@ -351,8 +324,14 @@ class Loop:
                 return result
         try:
             state = load_state(self.data_dir, result.notes, dry_run=self.dry_run, now=self.now())
-            self._register(result)
+            self.allowlist = allowlist_mod.load(self.allowlist_path)
+            result.allowlist = self.allowlist
+            registered = {c.name for c in self.registry.repos}
+            result.not_registered = [n for n in self.allowlist.names() if n not in registered]
             for config in list(self.registry.repos):
+                if config.name not in self.allowlist:
+                    result.left_alone.append(config.name)
+                    continue
                 try:
                     outcome = self._run_repo(config, state)
                 except Exception as exc:  # noqa: BLE001 - last guard: one repo never stops the rest
@@ -369,19 +348,6 @@ class Loop:
             if lock is not None:
                 lock.close()
         return result
-
-    def _register(self, result: LoopResult) -> None:
-        try:
-            reg = discover.auto_register(self.registry, self.base_dir, self.syncer.github_api,
-                                         owner=self._owner(), dry_run=self.dry_run)
-        except Exception as exc:  # noqa: BLE001 - registration trouble must not stop pushing
-            result.notes.append(f"Auto-register failed this pass: {one_line(str(exc))}")
-            return
-        result.registered = reg.added
-        result.skipped_folders = reg.skipped
-        if reg.added and self.dry_run:
-            # Show the newcomers in the plan as well (they are not saved in a dry run).
-            self.registry.repos.extend(reg.added)
 
     def _after_repos(self, result: LoopResult, state: dict) -> None:
         """Once per pass, after every repo: the profile page (D) and the report (F)."""
@@ -401,29 +367,28 @@ class Loop:
         now = self.now()
         report = state.setdefault("report", {})
         report.setdefault("since", self._iso(now))
+        report.pop("registered", None)  # the loop no longer registers anything (2026-12-07)
         if not isinstance(report.get("pushed"), dict):
             report["pushed"] = {}
-        if not isinstance(report.get("registered"), list):
-            report["registered"] = []
         pushed = report["pushed"]
         for o in result.outcomes:
             if o.status == "pushed":
                 pushed[o.repo] = _count(pushed.get(o.repo, 0)) + o.pushed_commits
-        registered = report["registered"]
-        registered += [f"{c.name} ({c.visibility})" for c in result.registered]
         held = sorted({o.repo for o in result.outcomes if o.status == "held"})
 
         today = now.date().isoformat()
         if report.get("last_sent_date") == today or now.hour < report_hour():
             return
-        repair = sorted((name, e) for name, e in state["repos"].items() if e.get("status") == "needs-repair")
-        if not (pushed or registered or repair or held):
+        # Only repos still on the allowlist: an old entry for a repo taken off it is not news.
+        repair = sorted((name, e) for name, e in state["repos"].items()
+                        if e.get("status") == "needs-repair" and name in self.allowlist)
+        if not (pushed or repair or held):
             report["last_sent_date"] = today
             return
         message = daily_summary(report, repair, held)
         if self.wake(message):
             self._save_summary(now, message)
-            state["report"] = {"since": self._iso(now), "pushed": {}, "registered": [], "last_sent_date": today}
+            state["report"] = {"since": self._iso(now), "pushed": {}, "last_sent_date": today}
             result.notes.append("Report to Jarvis: daily summary sent")
         else:
             result.notes.append("Report to Jarvis: could not start the wake command; will try next pass")
@@ -436,20 +401,27 @@ class Loop:
         defaults = self.registry.push_rules.defaults if self.registry.push_rules else {}
         return defaults.get("profile_repo", "Panbear1983")
 
+    def _profile_listed(self, profile_repo: str) -> bool:
+        if profile_repo in self.allowlist:
+            return True
+        return any(c.name in self.allowlist for c in self.registry.repos if c.repo_name == profile_repo)
+
     def _profile_step(self, result: LoopResult, state: dict) -> None:
+        profile_repo = self._profile_repo()
+        if not self._profile_listed(profile_repo):
+            # The profile page is a repo too: only touched when it is on the allowlist.
+            result.notes.append(f"Profile page: left alone ({profile_repo} is not on the allowlist)")
+            return
         old = state.get("profile_registry")
         if old is None:
-            # First pass: remember what the registry looked like before this
-            # pass's newcomers; nothing already registered gets published.
+            # First pass: remember what the registry looks like; nothing
+            # already registered gets published.
             old = profile_sync.registry_snapshot(self.registry)
-            for config in result.registered:
-                old.pop(config.repo_name, None)
             if not self.dry_run:
                 state["profile_registry"] = old
             result.notes.append("Profile page: first pass, current registry recorded")
         if profile_sync.registry_snapshot(self.registry) == old:
             return
-        profile_repo = self._profile_repo()
         live = self.syncer.github_api.get_readme(profile_repo)
         if live is None:
             result.notes.append("Profile page: could not read it from GitHub; will try next pass")
@@ -486,6 +458,7 @@ class Loop:
             out.sensitive = sensitive.is_sensitive(config, self.registry.push_rules)
         except Exception:  # noqa: BLE001
             out.sensitive = True  # unknown counts as sensitive
+        out.strict = self._strict(config)
         now = self.now()
         entry = state["repos"].get(config.name)
         if entry:
@@ -556,13 +529,39 @@ class Loop:
         if hook_problem:
             out.note(f"warning: {hook_problem}")
 
-        findings = self._commit_step(config, git_repo, out)
+        self._note_uncommitted(config, git_repo, out)
+        if not git_repo.get_remote_url("origin"):
+            # No GitHub copy linked. The loop never creates one: a person decides.
+            out.status = "held"
+            out.note("no GitHub copy linked (no 'origin' remote) — the loop never creates GitHub repos; "
+                     "nothing done")
+            return
+        old_wip = self._old_wip_commits(git_repo, config.push_branch)
+        if old_wip:
+            out.status = "held"
+            out.note(f"{len(old_wip)} commit(s) waiting to go up are '{OLD_WIP_SUBJECT}' commits the earlier "
+                     f"loop made of unfinished work ({', '.join(old_wip[:3])}{' ...' if len(old_wip) > 3 else ''})"
+                     " — not pushed and nothing else done; a person decides (rework them, or push by hand)")
+            return
         self._readme_step(config, git_repo, out)
-        if findings:
-            files = sorted({f.file for f in findings})
-            raise StepFailure("scan", f"secret scan flagged {', '.join(files[:5])}; "
-                                      "left unstaged, finding in reports/, repo not pushed")
         self._push_step(config, git_repo, out, hook_problem)
+
+    def _note_uncommitted(self, config: RepoConfig, git_repo: GitRepo, out: RepoOutcome) -> None:
+        """Uncommitted work is only counted; the loop never commits or stages it."""
+        dirty = git_repo.list_dirty_files(untracked_all=True)
+        if not dirty:
+            return
+        allowed, _ignored = filter_paths(dirty, self._ignore_patterns(config))
+        if allowed:
+            out.note(f"{len(allowed)} uncommitted file(s) left alone — the loop never commits unfinished work")
+
+    def _old_wip_commits(self, git_repo: GitRepo, branch: str) -> list[str]:
+        """Short hashes of not-yet-pushed commits whose subject starts 'WIP auto-commit'."""
+        ref = f"origin/{branch}"
+        rng = f"{ref}..HEAD" if git_repo.get_commit_hash(ref) else "HEAD"
+        lines = git_repo.run(["log", "--format=%h %s", rng], check=False).stdout.splitlines()
+        return [ln.split(" ", 1)[0] for ln in lines
+                if len(ln.split(" ", 1)) == 2 and ln.split(" ", 1)[1].startswith(OLD_WIP_SUBJECT)]
 
     def _readme_step(self, config: RepoConfig, git_repo: GitRepo, out: RepoOutcome) -> None:
         """README intro (C) and pictures (E). Never fatal: a README problem is
@@ -683,110 +682,6 @@ class Loop:
             (git_repo.path / path).unlink(missing_ok=True)
         return new_text, [rel] + stale, f"pictures: {label}"
 
-    # -- step 1: WIP auto-commit --
-    def _commit_step(self, config: RepoConfig, git_repo: GitRepo, out: RepoOutcome) -> list[Finding]:
-        dirty = git_repo.list_dirty_files(untracked_all=True)
-        if not dirty:
-            return []
-        allowed, ignored = filter_paths(dirty, self._ignore_patterns(config))
-        root = git_repo.path
-        keep, held = [], []
-        reasons: set[str] = set()
-        for rel in allowed:
-            p = root / rel
-            if rel.endswith("/") or ".worktrees/" in f"/{rel}" or "/.git/" in f"/{rel}":
-                held.append(rel)  # a nested repo or worktree folder, never a file of this repo
-                reasons.add("nested repo or worktree")
-                continue
-            why = sensitive.hold_reason(rel, out.sensitive)
-            if why:
-                held.append(rel)
-                reasons.add(why)
-                continue
-            try:
-                if p.is_file() and p.stat().st_size > MAX_FILE_BYTES:
-                    held.append(rel)
-                    reasons.add("over 50 MB")
-                    continue
-            except OSError:
-                pass
-            keep.append(rel)
-        if held:
-            out.note(f"held back {len(held)} file(s) for a person ({'; '.join(sorted(reasons))}): "
-                     f"{', '.join(held[:5])}" + (" ..." if len(held) > 5 else ""))
-        if not keep:
-            if ignored and not held:
-                out.note(f"{len(ignored)} uncommitted file(s), all covered by ignore rules")
-            return []
-
-        now = self.now()
-        stamps = []
-        for rel in keep:
-            try:
-                stamps.append(datetime.fromtimestamp((root / rel).lstat().st_mtime).astimezone())
-            except OSError:
-                continue  # a deletion has no timestamp of its own
-        if stamps:
-            oldest, newest = now - min(stamps), now - max(stamps)
-            if oldest < MIN_AGE:
-                out.note(f"{len(keep)} uncommitted file(s), oldest {_age(oldest)} old — "
-                         "commits once they are 2 hours old")
-                return []
-            if newest < QUIET:
-                out.note(f"{len(keep)} uncommitted file(s), one touched {_age(newest)} ago — "
-                         "waiting for 30 quiet minutes")
-                return []
-        if self.dry_run:
-            out.note(f"would auto-commit {len(keep)} file(s) as 'WIP auto-commit {now:%Y-%m-%d %H:%M}' "
-                     "after a secret scan")
-            return []
-
-        staged_before = set(self._staged_among(git_repo, keep))  # what a person staged themselves
-        git_repo.stage_files(keep)
-        # Judge only what this commit will hold: a file a person staged by hand
-        # that the loop will not commit is neither unstaged nor a push blocker.
-        keep_set = set(keep)
-        findings = [f for f in self.scan(git_repo) if f.file in keep_set]
-        hit_files = sorted({f.file for f in findings})
-        if hit_files:
-            git_repo.unstage(hit_files)
-            self._write_findings(config, findings, "found in uncommitted work; left unstaged")
-        candidates = [f for f in keep if f not in hit_files]
-        committed = self._staged_among(git_repo, candidates)
-        if not committed:
-            return findings
-        try:
-            # `git commit --pathspec-from-file` (same as `git commit -- <paths>`)
-            # commits exactly these paths and leaves anything else a person
-            # staged (a picture, a .env, a data file in a private-records repo)
-            # staged and out of the commit. Paths go in on stdin, NUL-separated
-            # and literal, so no file name is read as a pattern and no list is
-            # too long for the command line.
-            done = subprocess.run(
-                ["git", "--literal-pathspecs", "commit", "-q", "-m", wip_message(now, committed),
-                 "--pathspec-from-file=-", "--pathspec-file-nul"],
-                cwd=git_repo.path, input="\0".join(committed), capture_output=True, text=True)
-            if done.returncode != 0:
-                raise RuntimeError("git commit failed: " + ((done.stderr or "").strip() or (done.stdout or "").strip()
-                                                            or f"exit code {done.returncode}"))
-        except RuntimeError as exc:
-            # leave the index as we found it: unstage only what the loop staged
-            git_repo.unstage([p for p in committed if p not in staged_before])
-            raise StepFailure("commit", one_line(str(exc)))
-        out.committed_files = len(committed)
-        out.note(f"auto-committed {len(committed)} file(s)")
-        return findings
-
-    @staticmethod
-    def _staged_among(git_repo: GitRepo, paths: list[str]) -> list[str]:
-        """Of `paths`, those whose staged content differs from HEAD, in order."""
-        staged: set[str] = set()
-        for start in range(0, len(paths), 100):
-            out = git_repo.run(["--literal-pathspecs", "diff", "--cached", "--name-only", "--no-renames", "-z",
-                                "--", *paths[start:start + 100]], check=False).stdout
-            staged.update(p for p in out.split("\0") if p)
-        return [p for p in paths if p in staged]
-
     def _write_findings(self, config: RepoConfig, findings: list[Finding], context: str) -> None:
         if self.dry_run or not findings:
             return
@@ -799,36 +694,32 @@ class Loop:
         with open(target, "a", encoding="utf-8") as fh:
             fh.write("\n".join(lines) + "\n")
 
-    # -- step 2+3: guarded push --
+    # -- guarded push of work that is already committed --
     def _push_step(self, config: RepoConfig, git_repo: GitRepo, out: RepoOutcome,
                    hook_problem: Optional[str]) -> None:
-        push_config = config
-        if not git_repo.get_remote_url("origin"):
-            try:
-                exists = self.syncer.github_api.repo_exists(config.repo_name)
-            except Exception as exc:  # noqa: BLE001
-                raise StepFailure("push", f"could not reach GitHub: {one_line(str(exc))}")
-            if not exists:
-                if out.sensitive and not sensitive.publish_ok(config):
-                    out.status = "held"
-                    out.note("not on GitHub yet; a private-records repo waits for a one-time check of its "
-                             f"history before its first upload (then add tag '{sensitive.PUBLISH_OK_TAG}')")
-                    return
-                if config.visibility != "private":
-                    # The loop only ever creates private repos; going public is a person's call.
-                    push_config = config.model_copy(update={"visibility": "private"})
-                out.note(f"{'would create' if self.dry_run else 'creating'} private GitHub repo "
-                         f"{self._owner()}/{config.repo_name}")
-
+        """Push through Syncer.push_repo: nothing is staged or committed there
+        (auto_commit=False), no GitHub repo is created (the caller checked
+        'origin' exists), and the secret scan of every outgoing commit is a
+        hard gate — the stricter scan for repos whose GitHub copy is public."""
         outgoing = self._count_outgoing(git_repo, config.push_branch)
-        result = self.syncer.push_repo(push_config, auto_commit=False, skip_profile=True, dry_run=self.dry_run)
+        scan_name = "stricter secret scan (public repo)" if out.strict else "secret scan"
+        if self.dry_run and outgoing:
+            # Read-only: the same scan a real push runs, so the plan says whether it would pass.
+            ok, detail = self.syncer.scan_outgoing(git_repo, config.push_branch, strict=out.strict)
+            if not ok:
+                raise StepFailure("scan", f"{scan_name} would block the push: "
+                                          + one_line(" ".join(_finding_lines(detail)), 300))
+            out.note(f"{scan_name}: {outgoing} outgoing commit(s) pass")
+        result = self.syncer.push_repo(config, auto_commit=False, skip_profile=True, dry_run=self.dry_run,
+                                       strict_scan=out.strict)
         if not result.success:
             error = one_line(result.record.error or result.message)
             if "Secret-scan guardrail" in error:
                 detail = (result.record.error or "").splitlines()[1:]
                 self._write_findings(config, [Finding(type="OUTGOING", file=one_line(" ".join(detail), 300))],
                                      "found in commits waiting to be pushed; repo not pushed")
-                raise StepFailure("scan", error)
+                raise StepFailure("scan", f"{scan_name} blocked the push: "
+                                          + one_line(" ".join(_finding_lines("\n".join(detail))), 300))
             if hook_problem:
                 error = f"{hook_problem}; git said: {error}"
             raise StepFailure("push", error)
@@ -842,13 +733,20 @@ class Loop:
         else:
             out.status = "pushed"
             out.pushed_commits = outgoing
-            out.note(f"pushed {outgoing} commit(s)")
+            out.note(f"pushed {outgoing} commit(s) ({scan_name} passed)")
 
     def _count_outgoing(self, git_repo: GitRepo, branch: str) -> int:
         ref = f"origin/{branch}"
         rng = f"{ref}..HEAD" if git_repo.get_commit_hash(ref) else "HEAD"
         out = git_repo.run(["rev-list", "--count", rng], check=False).stdout.strip()
         return int(out) if out.isdigit() else 0
+
+
+def _finding_lines(detail: str) -> list[str]:
+    """The scanner's BLOCKED lines (type + file + line, never a value), without its advice text."""
+    lines = [ln.strip() for ln in (detail or "").splitlines()]
+    found = [ln for ln in lines if ln.startswith("BLOCKED")]
+    return found or [ln for ln in lines if ln][:3]
 
 
 def choose_pictures(config: RepoConfig) -> tuple[str, Optional[str]]:
@@ -863,25 +761,32 @@ def choose_pictures(config: RepoConfig) -> tuple[str, Optional[str]]:
 
 
 def format_outcome(o: RepoOutcome) -> str:
-    tag = " [private records]" if o.sensitive else ""
-    head = f"{o.repo}{tag}: {o.status}"
+    tags = (" [public: stricter scan]" if o.strict else "") + (" [private records]" if o.sensitive else "")
+    head = f"{o.repo}{tags}: {o.status}"
     return "\n".join([head] + [f"    · {line}" for line in o.lines])
 
 
 def format_result(result: LoopResult) -> str:
     lines = [f"ghrp loop {'DRY RUN — nothing was changed' if result.dry_run else 'pass'}"]
-    if result.registered:
-        verb = "would register" if result.dry_run else "registered"
-        lines.append(f"Auto-register: {verb} {len(result.registered)}: " + ", ".join(
-            f"{c.name} ({c.visibility})" for c in result.registered))
-    else:
-        lines.append("Auto-register: nothing new")
-    skipped = [s for s in result.skipped_folders if s.reason not in ("archive",)]
-    if skipped:
-        lines.append("Folders left out: " + "; ".join(f"{s.folder} ({s.reason})" for s in skipped))
+    allow = result.allowlist
+    if allow is not None:
+        where = f"config/{allow.path.name}"
+        if not allow.exists:
+            lines.append(f"Allowlist: no {where} — the loop touched no repo")
+        elif not allow.entries:
+            lines.append(f"Allowlist: {where} names no repo — the loop touched no repo")
+        else:
+            public = [n for n in allow.names() if allow.marked_public(n)]
+            lines.append(f"Allowlist: {len(allow.entries)} repo(s) in {where}"
+                         + (f" ({len(public)} marked public)" if public else ""))
+        lines += [f"Allowlist problem: {p}" for p in allow.problems]
+    if result.not_registered:
+        lines.append("On the allowlist but not in the registry (nothing done): " + ", ".join(result.not_registered))
+    if result.left_alone:
+        lines.append(f"Not on the allowlist, left alone ({len(result.left_alone)}): " + ", ".join(result.left_alone))
     counts = {}
     for o in result.outcomes:
         counts[o.status] = counts.get(o.status, 0) + 1
-    lines.append("Repos: " + ", ".join(f"{n} {s}" for s, n in sorted(counts.items())))
+    lines.append("Repos handled: " + (", ".join(f"{n} {s}" for s, n in sorted(counts.items())) or "none"))
     lines += result.notes
     return "\n".join(lines)

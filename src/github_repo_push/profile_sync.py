@@ -186,5 +186,6 @@ def publish(syncer, profile_repo: str, content: str) -> None:
         if not git_repo.commit("Update profile README (ghrp loop)"):
             return
         branch = git_repo.current_branch()
-        syncer._secret_scan(git_repo, branch, repo_name=profile_repo)
+        # The profile page is public: it always gets the stricter scan.
+        syncer._secret_scan(git_repo, branch, repo_name=profile_repo, strict=True)
         git_repo.push("origin", branch, capture=True)

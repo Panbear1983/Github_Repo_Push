@@ -28,19 +28,20 @@ class ReportTests(unittest.TestCase):
         syncer.github_api = FakeGitHub(origins=self.ws.origins)
         with mock.patch.object(notify, "send", side_effect=AssertionError("Telegram must not be used")), \
              mock.patch.object(notify, "send_secret_alert", side_effect=AssertionError("no alerts")):
-            return Loop(registry, syncer, self.ws.data_dir, self.ws.reports_dir, self.ws.base,
-                        now=self.clock, scan=lambda _r: [], wake=self._wake, dry_run=dry_run).run()
+            return Loop(registry, syncer, self.ws.data_dir, self.ws.reports_dir,
+                        now=self.clock, wake=self._wake, dry_run=dry_run).run()
 
     def _wake(self, message):
         self.sent.append(message)
         return True
 
-    def test_one_summary_a_day_with_pushed_registered_and_needs_repair(self):
+    def test_one_summary_a_day_with_pushed_held_and_needs_repair(self):
         good = self.ws.make_repo("Good_One")
         broken = self.ws.make_repo("Broken_One")
         (broken / ".git" / "hooks" / "pre-push").write_text("#!/bin/bash\necho 'hook says no' >&2\nexit 1\n")
         (broken / ".git" / "hooks" / "pre-push").chmod(0o755)
-        self.ws.make_repo("Fresh_Find", origin=False, register=False)
+        self.ws.make_repo("Fresh_Find", origin=False, register=False)   # never registered, never reported
+        self.ws.make_repo("No_Remote", origin=False)                      # listed, no GitHub copy: held
         for work in (good, broken):
             (work / "x.txt").write_text("1\n")
             git(work, "add", "-A")
@@ -59,7 +60,9 @@ class ReportTests(unittest.TestCase):
         msg = self.sent[0]
         self.assertIn("Pushed", msg)
         self.assertIn("Good_One", msg)
-        self.assertIn("Auto-registered 1: Fresh_Find (private)", msg)
+        self.assertNotIn("Fresh_Find", msg)
+        self.assertNotIn("Auto-registered", msg)
+        self.assertIn("Held for a person (the loop log says why): No_Remote.", msg)
         self.assertIn("Needs repair (1):", msg)
         repair_line = next(line for line in msg.splitlines() if line.startswith("- Broken_One"))
         self.assertIn("push —", repair_line)
@@ -75,7 +78,18 @@ class ReportTests(unittest.TestCase):
         self.clock.advance(hours=23)         # next day 21:03: a new one
         self.run_loop()
         self.assertEqual(len(self.sent), 2)
-        self.assertNotIn("Fresh_Find", self.sent[1])  # counters were reset after sending
+        self.assertNotIn("Good_One (", self.sent[1])  # counters were reset after sending
+
+    def test_needs_repair_of_a_repo_taken_off_the_allowlist_is_not_reported(self):
+        import json
+        self.ws.make_repo("Still_Listed")
+        (self.ws.data_dir / "loop_state.json").write_text(json.dumps({"repos": {"Taken_Off": {
+            "repo": "Taken_Off", "step": "push", "error": "old", "attempts": 4, "status": "needs-repair",
+            "first_seen": "2026-12-04T10:00:00+08:00", "next_retry_at": "2026-12-05T10:00:00+08:00"}}}))
+        self.clock.advance(hours=11)         # 21:00
+        self.run_loop()
+        self.assertEqual(len(self.sent), 1)          # Still_Listed's README commit went up
+        self.assertTrue(all("Taken_Off" not in m for m in self.sent))
 
     def test_dry_run_never_wakes_anyone(self):
         self.ws.make_repo("Quiet")

@@ -162,11 +162,15 @@ class Syncer:
         empty_tree = git_repo.run(["hash-object", "-t", "tree", "/dev/null"]).stdout.strip()
         return f"{empty_tree}..HEAD"
 
-    def _secret_scan(self, git_repo: GitRepo, branch: str, repo_name: Optional[str] = None) -> None:
-        """Block the push if the outgoing diff trips the secret-scan guardrail."""
+    def scan_outgoing(self, git_repo: GitRepo, branch: str, strict: bool = False) -> tuple[bool, str]:
+        """Run the secret scan over every commit a push would publish.
+
+        Read-only: (True, "") when clean, else (False, findings as type +
+        file + line, never the value). `strict` is the stricter scan for repos
+        whose GitHub copy is public (personal data and data files too).
+        """
         import os
         import subprocess as sp
-        from github_repo_push.notify import send_secret_alert
 
         script = Path(__file__).resolve().parents[2] / "scripts" / "secret_scan.sh"
         if not script.exists():
@@ -185,12 +189,22 @@ class Syncer:
         ).stdout
         env = os.environ.copy()
         env["STAGED_FILES"] = files
+        env["SECRETSCAN_STRICT"] = "1" if strict else "0"
         result = sp.run(
             ["bash", str(script), "git", "log", "-p", "--no-color", rng],
             cwd=git_repo.path, env=env, text=True, capture_output=True,
         )
         if result.returncode != 0:
-            detail = ((result.stdout or "") + (result.stderr or "")).strip()
+            return False, ((result.stdout or "") + (result.stderr or "")).strip()
+        return True, ""
+
+    def _secret_scan(self, git_repo: GitRepo, branch: str, repo_name: Optional[str] = None,
+                     strict: bool = False) -> None:
+        """Block the push if the outgoing commits trip the secret-scan guardrail."""
+        from github_repo_push.notify import send_secret_alert
+
+        ok, detail = self.scan_outgoing(git_repo, branch, strict=strict)
+        if not ok:
             if self.alerts:
                 try:
                     send_secret_alert(repo_name or git_repo.path.name, branch, detail, self.data_dir)
@@ -207,11 +221,13 @@ class Syncer:
         skip_profile: bool = False,
         auto_commit: bool = True,
         update_profile: bool = False,
+        strict_scan: bool = False,
     ) -> PushResult:
         """Push a single repo with full workflow.
 
         Dry-run is strictly read-only: nothing is staged, committed, created,
         or pushed — the record describes what a real run would do.
+        `strict_scan` runs the stricter secret scan (public repos, `ghrp loop`).
         """
         start_time = time.time()
         local_path = config.get_full_local_path()
@@ -313,7 +329,7 @@ class Syncer:
                 if not record.message:
                     record.message = f"Would push ({sync.value})"
             else:
-                self._secret_scan(git_repo, config.push_branch, repo_name=config.name)
+                self._secret_scan(git_repo, config.push_branch, repo_name=config.name, strict=strict_scan)
                 if self.capture_push_output:
                     git_repo.push("origin", config.push_branch, force=force, capture=True)
                 else:

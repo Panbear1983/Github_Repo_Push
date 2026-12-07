@@ -81,39 +81,36 @@ python3 -m github_repo_push.cli profile-update --push
 | `screenshots refresh [repo] [--force]` | Take README pictures from a repo's dashboard on demo data (held as drafts) |
 | `screenshots status` | README facts per repo and pictures waiting for approval |
 | `screenshots approve <repo>` / `discard <repo>` | Publish or throw away a repo's waiting pictures |
-| `loop [--dry-run] [--install] [--base DIR]` | The closed loop: register new repos, commit stale work, push every repo, keep READMEs, pictures and the profile page current (see below) |
+| `loop [--dry-run] [--install]` | Push already-committed work in the repos named in `config/loop_allowlist.txt` only, keep their READMEs and pictures current (see below) |
 
-### The closed loop (`ghrp loop`)
+### The loop (`ghrp loop`)
 
-Peter, 2026-12-04: commit and push every repo, even when its build is broken
-or it "makes no sense" — "we can come back and fix it later" — with no human
-in the loop. One pass, run hourly by launchd:
+Built 2026-12-04 as a loop over every repo in `~/GitHub`. It put Mac-only
+repos on GitHub and swept unfinished work into a pushed branch, so on
+2026-12-07 (Peter: "yes to both") it was narrowed to this. One pass, run
+hourly by launchd:
 
-1. **Auto-register.** Every git repo directly under `~/GitHub` that the
-   registry doesn't know yet is added, **private** unless GitHub already
-   shows that exact repo as public. Skipped: `_archive`, worktree copies
-   (`*-wt`, `.worktrees`, linked worktrees), folders that aren't repos, repos
-   with no commits, a detached HEAD, non-GitHub origins and clones of other
-   people's repos. Existing entries are never edited; nothing is ever made
-   public. Private repos get a generic description (repos.yaml is public).
-2. **Every repo on its own** (one failure never stops the next):
-   - **WIP auto-commit** when uncommitted work is 2+ hours old and nothing
-     was touched for 30 minutes: `WIP auto-commit <date>` listing the files.
-     Ignore rules apply; the files about to be committed are secret-scanned
-     first and a hit is unstaged, written to `reports/loop_secret_findings_<date>.md` (type,
-     file, line — never the value) and that repo is not pushed. Never
-     auto-committed: pictures/recordings/office files (they can't be scanned
-     and may show real data), nested repos/worktrees, files over 50 MB, and in
-     repos holding private records anything that isn't source code. The commit
-     holds exactly the files that passed (`git commit --pathspec-from-file`,
-     names taken literally) and its message lists exactly those; anything a
-     person staged by hand that the rules hold back stays staged and out of it.
+1. **Named repos only.** The loop touches only the repos listed by name in
+   `config/loop_allowlist.txt` (one registry name per line; add `public`
+   after the name when its GitHub copy is public). Everything else is left
+   alone and listed as such. A new folder in `~/GitHub` is never registered,
+   and the loop never creates a repo on GitHub: a listed repo with no
+   `origin` remote is held for a person. No allowlist file, or no names in
+   it, means the loop touches nothing. A line it cannot read is skipped and
+   reported, so a typo can only leave a repo out.
+2. **No unfinished work is ever committed or pushed.** There is no
+   "WIP auto-commit" any more. Uncommitted files are counted ("N uncommitted
+   file(s) left alone") and nothing else. If commits the earlier loop made
+   (`WIP auto-commit <date>`) are still waiting to go up, the repo is held
+   and nothing is pushed; a person reworks them or pushes by hand.
+3. **Every listed repo on its own** (one failure never stops the next):
    - **README** (never fatal): a missing README.md is created with *What it
      is* (two plain sentences), *How to run it*, *Status* and *Screenshots*.
      An existing README keeps every hand-written word; only text between
      `<!-- ghrp:intro-start/end -->` is refreshed, and only when the code
      changed since its `refreshed` stamp. A README with unsaved edits is left
-     alone. The profile repo is never given these blocks.
+     alone. The commit holds only README.md and `docs/screenshots/`, never
+     anything a person staged. The profile repo is never given these blocks.
    - **Pictures for every README**, never real data (Peter's 2026-10-15
      rule): the repo's own `.ghrp/screenshots.py` demo-data scenes if it
      passes the real-data check (no `.env`, environment variables, home-folder
@@ -121,12 +118,20 @@ in the loop. One pass, run hourly by launchd:
      registry), otherwise a **project-map card** (`docs/screenshots/project-map.svg`)
      drawn from committed folder names and the README headline only — for
      repos holding private records, the repo name and top-level folders only.
-     Both are published without waiting for approval.
-   - **Push** through the same guarded path as `push`: secret scan of every
-     outgoing commit, behind/diverged refused, never forced. Tests and builds
-     are never run, so they never block a push. A repo with no GitHub copy is
-     created **private**; a repo holding private records waits for a one-time
-     history check before its first upload (add the tag `publish-ok`).
+   - **Push** of already-committed work through the same guarded path as
+     `push`. The secret scan of every outgoing commit is a hard gate. A repo
+     whose GitHub copy is public (`public` in the allowlist, or
+     `visibility: public` in the registry) gets the **stricter scan**
+     (`SECRETSCAN_STRICT=1`): on top of keys it blocks personal data (e-mail
+     address, Taiwan ID number, Taiwan mobile number, payment card number, a
+     path into a Mac's private folders such as Desktop/Documents/Downloads)
+     and data/document files (spreadsheets, databases, PDFs, mail, contacts,
+     calendars, bank exports, `.netrc`/`.npmrc`/`.pypirc`, shell history,
+     cookie and token files). A data file meant to be public needs a
+     `BLOCKED_FILE <path-regex>` rule in `.secretscan-allow`. Behind/diverged
+     is refused, never forced. Findings go to
+     `reports/loop_secret_findings_<date>.md` (type, file, line — never the
+     value).
    - **Failures** (hook error, refused push, network, scan hit) are recorded in
      `data/loop_state.json` as `{repo, step, error, first_seen, attempts}`,
      retried after 1 h, 2 h and 4 h, then marked **needs-repair** and rechecked
@@ -135,27 +140,33 @@ in the loop. One pass, run hourly by launchd:
      file is copied to `data/loop_state.json.bak-<time>` and starts fresh, and
      an entry with a missing, unreadable or time-zone-less retry time is
      simply tried now (noted on that repo).
-3. **Profile page.** When a public repo is added, a public repo's description
+4. **Profile page**, only when the profile repo (`Panbear1983`) is on the
+   allowlist. When a public repo is added, a public repo's description
    changes, or a repo turns private in the registry, `Panbear1983/Panbear1983`
    is updated (regenerated from config if the live page still matches it,
    otherwise only the affected lines change so hand edits survive) and pushed
-   after the same secret scan. Private repos are never listed. No registry
+   after the stricter scan. Private repos are never listed. No registry
    change, no push. The first pass only records the registry.
-4. **Report.** Once a day after 21:00 (`GHRP_LOOP_REPORT_HOUR`) Jarvis — and
+5. **Report.** Once a day after 21:00 (`GHRP_LOOP_REPORT_HOUR`) Jarvis — and
    only Jarvis — is woken with one plain summary (`hermes -p orchestrator -z`,
-   override `GHRP_LOOP_WAKE_CMD`): repos pushed, auto-registered,
-   needs-repair with the error on one line, held. Copy in
-   `reports/loop_summary_<date>.md`. No Telegram.
+   override `GHRP_LOOP_WAKE_CMD`): repos pushed, needs-repair with the error
+   on one line, held for a person. Copy in `reports/loop_summary_<date>.md`.
+   No Telegram.
 
 ```bash
-PYTHONPATH=src python3 -m github_repo_push.cli loop --dry-run   # per-repo plan, changes nothing
+PYTHONPATH=src python3 -m github_repo_push.cli loop --dry-run   # per repo: what a real pass would do; changes nothing
 PYTHONPATH=src python3 -m github_repo_push.cli loop --install   # prints the launchd job + commands; installs nothing
 ```
+
+The dry run reads, per listed repo: uncommitted files left alone, the README
+and picture it would write, whether the (stricter) secret scan would let the
+outgoing commits through, and the push it would make; then the repos left
+alone because they are not listed.
 
 The launchd job (`com.panbear.ghrp-loop`, hourly) is installed by Jarvis from
 the `--install` text; the checked-in template is
 `scripts/launchd/com.panbear.ghrp-loop.plist.template`. The 09:00 drift job is
-separate and unchanged.
+separate and unchanged (it still pushes every registered repo that is ahead).
 
 ### Dashboard
 
@@ -230,7 +241,7 @@ Every repository under `~/GitHub` (public and private) follows a zero-trust cred
 - **Diverged/behind refusal**: pushes are refused when local is behind or diverged unless `--force` (uses `--force-with-lease`).
 - **Profile fidelity**: the generator's output is locked byte-identical to the live profile README by a golden test.
 - **Screenshots, safe by construction**: pictures can't be scanned for secrets, so scenes use demo data (and a scene script that reaches for real data is refused) or are a folder-names-only project map. Manual `screenshots refresh` / drift drafts still wait for an explicit approve; the loop publishes safe pictures directly.
-- **Loop never goes public**: auto-registered repos are private unless GitHub already says public, repos the loop creates on GitHub are always private, and repos holding private records wait for a one-time check before their first upload.
+- **Loop never goes public, never creates**: the loop touches only the repos named in `config/loop_allowlist.txt`, never registers a new folder, never creates a GitHub repo, never commits unfinished work, and pushes public repos only after the stricter scan.
 
 ## Layout
 
@@ -252,10 +263,11 @@ src/github_repo_push/
   profile_readme.py          # full profile README generation
   profile_ai.py              # Claude-drafted profile descriptions
   screenshots.py             # README screenshot engine (drafts, approve, stats, real-data check)
-  loop.py                    # `ghrp loop`: the closed commit-and-push loop
+  loop.py                    # `ghrp loop`: push already-committed work in the allowlisted repos only
+  allowlist.py               # reads config/loop_allowlist.txt, the only repos the loop touches
   loop_routine.py            # launchd template / --install text for the loop
-  discover.py                # auto-register repos under ~/GitHub
-  sensitive.py               # which repos hold private records; what the loop never auto-commits
+  discover.py                # finds repos under ~/GitHub (no longer used by the loop since 2026-12-07)
+  sensitive.py               # which repos hold private records (safe pictures, generic README text)
   readme_intro.py            # managed README intro (what / how to run / status)
   project_card.py            # folder-names-only project-map picture
   profile_sync.py            # profile page follows registry changes
