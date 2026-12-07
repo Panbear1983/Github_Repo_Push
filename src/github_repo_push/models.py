@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import re
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -7,7 +8,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, Optional
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 
 class SyncStatus(str, Enum):
@@ -41,9 +42,24 @@ class GitDiffStat:
         return self.files_changed > 0 or self.insertions > 0 or self.deletions > 0
 
 
+def repos_base() -> Path:
+    """Folder that holds the local copies: ~/GitHub (GHRP_REPOS_BASE overrides)."""
+    raw = os.environ.get("GHRP_REPOS_BASE")
+    return Path(raw).expanduser() if raw else Path.home() / "GitHub"
+
+
+def default_local_path(name: str) -> str:
+    """Where a repo lives when the registry gives no `local_path`: ~/GitHub/<name>.
+
+    The tracked config/repos.yaml is public, so it carries no Mac paths; a
+    repo whose folder name differs keeps its path in the git-ignored
+    config/repos.local.yaml (card t_f00beeb9)."""
+    return str(repos_base() / name)
+
+
 class RepoConfig(BaseModel):
     name: str
-    local_path: str
+    local_path: str = ""  # empty = ~/GitHub/<name> (see default_local_path)
     remote: str  # format: "owner/repo"
     default_branch: str = "main"
     push_branch: str = "main"
@@ -79,7 +95,15 @@ class RepoConfig(BaseModel):
     @field_validator("local_path", mode="before")
     @classmethod
     def expand_path(cls, v: str) -> str:
+        if v is None or not str(v).strip():
+            return ""
         return str(Path(v).expanduser())
+
+    @model_validator(mode="after")
+    def fill_default_path(self) -> "RepoConfig":
+        if not self.local_path:
+            self.local_path = default_local_path(self.name)
+        return self
 
     def get_full_local_path(self) -> Path:
         return Path(self.local_path).expanduser().resolve()

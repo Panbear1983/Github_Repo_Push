@@ -1,60 +1,9 @@
+# ghrp registry, PUBLIC part. This file is published with the Github_Repo_Push
+# repo, so it lists only repos whose GitHub copy is public, and no Mac paths:
+# a repo lives in ~/GitHub/<name> unless config/repos.local.yaml says otherwise.
+# Private repos and local paths go in config/repos.local.yaml (git-ignored).
 repos:
-- name: Hermes_Telegram_Bridge
-  local_path: /Users/peter/GitHub/Hermes_Telegram_Bridge
-  remote: Panbear1983/Hermes_Telegram_Bridge
-  default_branch: llm-ladder-completeness
-  push_branch: llm-ladder-completeness
-  protected_branches:
-  - main
-  - master
-  require_pr: false
-  ignore_patterns: []
-  profile_section: Other Projects
-  profile_featured: false
-  profile_description: ''
-  profile_ai_prompt: null
-  tags: []
-  cron_schedule: null
-  cron_enabled: false
-  visibility: private
-  enabled: true
-- name: Alpaca_Paper_Trader
-  local_path: /Users/peter/GitHub/Alpaca_Paper_Trader
-  remote: Panbear1983/Alpaca_Paper_Trader
-  default_branch: main
-  push_branch: main
-  protected_branches:
-  - main
-  - master
-  require_pr: false
-  ignore_patterns:
-  - .copied_trades*.json
-  - .position_state*.json
-  - .swing_state*.json
-  - .intraday_state*.json
-  - .isr_alpha_state*.json
-  - .trading_schedule_state*.json
-  - .event_watcher_state.json
-  - pool_state.json
-  - performance_log.json
-  - politician_history.json
-  - review_log.json
-  - vetting_log.json
-  - isr2026_signals.json
-  - reports/*.md
-  - '*.bak_pre_split'
-  profile_section: Applied Automation
-  profile_featured: true
-  profile_description: Supervised Alpaca paper-trading system with disclosure research,
-    strategy controls, Textual TUI, state management, and Telegram reporting
-  profile_ai_prompt: null
-  tags: []
-  cron_schedule: null
-  cron_enabled: false
-  visibility: public
-  enabled: true
 - name: ML_PROJECT_-Object_Recognition-_Reconnaissance_drone_footage
-  local_path: /Users/peter/GitHub/ML_PROJECT_-Object_Recognition-_Reconnaissance_drone_footage
   remote: Panbear1983/ML_PROJECT_-Object_Recognition-_Reconnaissance_drone_footage
   default_branch: main
   push_branch: main
@@ -73,48 +22,7 @@ repos:
   cron_enabled: false
   visibility: public
   enabled: true
-- name: Financial_Reporting_Bot
-  local_path: /Users/peter/GitHub/Financial_Reporting_Bot
-  remote: Panbear1983/Financial_Reporting_Bot
-  default_branch: main
-  push_branch: consolidate-onto-github-2026-07-07
-  protected_branches:
-  - main
-  - master
-  require_pr: false
-  ignore_patterns: []
-  profile_section: Applied Automation
-  profile_featured: true
-  profile_description: 'Automated Taiwan-market reporting: scheduled TWSE/TPEX pipeline
-    turning portfolio P/L, brokerage CSV imports, watchlist notes, technical signals,
-    and AI commentary into Telegram-ready morning and closing reports'
-  profile_ai_prompt: null
-  tags: []
-  cron_schedule: null
-  cron_enabled: false
-  visibility: public
-  enabled: true
-- name: panbear-daily
-  local_path: /Users/peter/GitHub/panbear-daily
-  remote: Panbear1983/panbear-daily
-  default_branch: master
-  push_branch: master
-  protected_branches:
-  - main
-  - master
-  require_pr: false
-  ignore_patterns: []
-  profile_section: Other Projects
-  profile_featured: false
-  profile_description: ''
-  profile_ai_prompt: null
-  tags: []
-  cron_schedule: null
-  cron_enabled: false
-  visibility: private
-  enabled: true
 - name: Multi-Funtion_SOC_Agent_Research
-  local_path: /Users/peter/GitHub/Multi-Funtion_SOC_Agent_Research
   remote: Panbear1983/Multi-Funtion_SOC_Agent_Research
   default_branch: main
   push_branch: main
@@ -134,7 +42,6 @@ repos:
   visibility: public
   enabled: true
 - name: ML_PROJECT_Tracking_Barbell_Exercises
-  local_path: /Users/peter/GitHub/ML_PROJECT_Tracking_Barbell_Exercises
   remote: Panbear1983/ML_PROJECT_Tracking_Barbell_Exercises
   default_branch: main
   push_branch: main
@@ -154,7 +61,6 @@ repos:
   visibility: public
   enabled: true
 - name: Panbear1983
-  local_path: /Users/peter/GitHub/Panbear1983
   remote: Panbear1983/Panbear1983
   default_branch: main
   push_branch: main
@@ -174,7 +80,6 @@ repos:
   visibility: public
   enabled: true
 - name: Github_Repo_Push
-  local_path: /Users/peter/GitHub/Github_Repo_Push
   remote: Panbear1983/Github_Repo_Push
   default_branch: main
   push_branch: main
@@ -194,7 +99,6 @@ repos:
   visibility: public
   enabled: true
 - name: ML_PROJECT_Lung_Cancer_Prediction
-  local_path: /Users/peter/GitHub/ML_PROJECT_Lung_Cancer_Prediction
   remote: Panbear1983/ML_PROJECT_Lung_Cancer_Prediction
   default_branch: main
   push_branch: main
@@ -214,7 +118,6 @@ repos:
   visibility: public
   enabled: true
 - name: Machine_Learning_Projects
-  local_path: /Users/peter/GitHub/Machine_Learning_Projects
   remote: Panbear1983/Machine_Learning_Projects
   default_branch: main
   push_branch: main
@@ -233,28 +136,7 @@ repos:
   cron_enabled: false
   visibility: public
   enabled: true
-- name: Kash_Realestate_Property
-  local_path: /Users/peter/GitHub/Kash_Realestate_Property
-  remote: Panbear1983/Kash_Realestate_Property_Database
-  default_branch: llm-ladder-completeness
-  push_branch: llm-ladder-completeness
-  protected_branches:
-  - main
-  - master
-  require_pr: false
-  ignore_patterns: []
-  profile_section: Applied Automation
-  profile_featured: false
-  profile_description: Real-estate property intake and database pipeline with Telegram
-    bot ingestion
-  profile_ai_prompt: null
-  tags: []
-  cron_schedule: null
-  cron_enabled: false
-  visibility: public
-  enabled: true
 - name: Funnel_Network_engine
-  local_path: /Users/peter/GitHub/Funnel_Network_engine
   remote: Panbear1983/Funnel_Network_engine
   default_branch: main
   push_branch: main
@@ -275,90 +157,7 @@ repos:
   cron_enabled: false
   visibility: public
   enabled: true
-- name: CHC_Rental
-  local_path: /Users/peter/GitHub/CHC_Rental
-  remote: Panbear1983/CHC_Rental
-  default_branch: main
-  push_branch: main
-  protected_branches:
-  - main
-  - master
-  require_pr: false
-  ignore_patterns: []
-  profile_section: Applied Automation
-  profile_featured: false
-  profile_description: 'Rental-listing notifier with a terminal dashboard: combines
-    configured sources into a daily digest, with a bounded incremental observation
-    path and controlled Telegram alerting.'
-  profile_ai_prompt: null
-  tags: []
-  cron_schedule: null
-  cron_enabled: false
-  visibility: public
-  enabled: true
-- name: Family_Budget_Dashboard
-  local_path: /Users/peter/GitHub/Family_Budget_Dashboard
-  remote: Panbear1983/Family_Budget_Dashboard
-  default_branch: main
-  push_branch: main
-  protected_branches:
-  - main
-  - master
-  require_pr: false
-  ignore_patterns: []
-  profile_section: Other Projects
-  profile_featured: false
-  profile_description: AI-powered bilingual family budget management tool (Textual
-    TUI + Telegram bot)
-  profile_ai_prompt: null
-  tags: []
-  cron_schedule: null
-  cron_enabled: false
-  visibility: private
-  enabled: true
-- name: Claude_Voice_Defaults
-  local_path: /Users/peter/GitHub/Claude_Voice_Defaults
-  remote: Panbear1983/Claude_Voice_Defaults
-  default_branch: main
-  push_branch: main
-  protected_branches:
-  - main
-  - master
-  require_pr: false
-  ignore_patterns: []
-  profile_section: Other Projects
-  profile_featured: false
-  profile_description: ''
-  profile_ai_prompt: null
-  tags: []
-  cron_schedule: null
-  cron_enabled: false
-  visibility: private
-  enabled: true
-- name: Investment_Strategy_Research_2026
-  local_path: /Users/peter/GitHub/Investment_Strategy_Research_2026
-  remote: Panbear1983/Investment_Strategy_Research_2026
-  default_branch: main
-  push_branch: main
-  protected_branches:
-  - main
-  - master
-  require_pr: false
-  ignore_patterns: []
-  profile_section: Applied Automation
-  profile_featured: false
-  profile_description: Self-running research pipeline that keeps a 100,000-company
-    investment database current, rotating across Gemini, Claude, and Codex with per-provider
-    daily budgets and fallback, scheduled maintenance and deep-research batches, Telegram
-    digests and a Q&A bot, and a terminal dashboard for loop status and pause/resume.
-  profile_ai_prompt: null
-  tags: []
-  cron_schedule: null
-  cron_enabled: false
-  visibility: public
-  enabled: true
 - name: OSHA30_Incident_Zero
-  local_path: /Users/peter/GitHub/OSHA 30 Cert.
   remote: Panbear1983/OSHA30_Incident_Zero
   default_branch: main
   push_branch: main
@@ -376,27 +175,7 @@ repos:
   cron_enabled: false
   visibility: public
   enabled: true
-- name: automated-media-pipeline
-  local_path: /Users/peter/GitHub/automated-media-pipeline
-  remote: Panbear1983/automated-media-pipeline
-  default_branch: master
-  push_branch: master
-  protected_branches:
-  - main
-  - master
-  require_pr: false
-  ignore_patterns: []
-  profile_section: Other Projects
-  profile_featured: false
-  profile_description: null
-  profile_ai_prompt: null
-  tags: []
-  cron_schedule: null
-  cron_enabled: false
-  visibility: private
-  enabled: false
 - name: Agent_Control_Desk
-  local_path: /Users/peter/GitHub/Agent_Control_Desk
   remote: Panbear1983/Agent_Control_Desk
   default_branch: main
   push_branch: main
@@ -414,259 +193,4 @@ repos:
   cron_schedule: null
   cron_enabled: false
   visibility: public
-  enabled: true
-- name: Company_Scoreboard
-  local_path: /Users/peter/GitHub/Company_Scoreboard
-  remote: Panbear1983/Company_Scoreboard
-  default_branch: main
-  push_branch: main
-  protected_branches:
-  - main
-  - master
-  require_pr: false
-  ignore_patterns: []
-  profile_section: null
-  profile_featured: false
-  profile_description: Company Scoreboard is a Python project for automating a focused
-    local workflow.
-  profile_ai_prompt: null
-  tags:
-  - auto-registered
-  - publish-ok
-  cron_schedule: null
-  cron_enabled: false
-  visibility: private
-  enabled: true
-- name: Ghost_Hands
-  local_path: /Users/peter/GitHub/Ghost_Hands
-  remote: Panbear1983/Ghost_Hands
-  default_branch: build/phases-0-3
-  push_branch: build/phases-0-3
-  protected_branches:
-  - main
-  - master
-  require_pr: false
-  ignore_patterns: []
-  profile_section: null
-  profile_featured: false
-  profile_description: Ghost Hands is a Python project for automating a focused local
-    workflow.
-  profile_ai_prompt: null
-  tags:
-  - auto-registered
-  cron_schedule: null
-  cron_enabled: false
-  visibility: private
-  enabled: true
-- name: Job_Search_Engine
-  local_path: /Users/peter/GitHub/Job_Search_Engine
-  remote: Panbear1983/Job_Search_Engine
-  default_branch: main
-  push_branch: main
-  protected_branches:
-  - main
-  - master
-  require_pr: false
-  ignore_patterns: []
-  profile_section: null
-  profile_featured: false
-  profile_description: Job Search Engine is a Python project for automating a focused
-    local workflow.
-  profile_ai_prompt: null
-  tags:
-  - auto-registered
-  - publish-ok
-  cron_schedule: null
-  cron_enabled: false
-  visibility: private
-  enabled: true
-- name: K2C_Game_Engine
-  local_path: /Users/peter/GitHub/K2C_Game_Engine
-  remote: Panbear1983/K2C_Game_Engine
-  default_branch: main
-  push_branch: main
-  protected_branches:
-  - main
-  - master
-  require_pr: false
-  ignore_patterns: []
-  profile_section: null
-  profile_featured: false
-  profile_description: K2C Game Engine is a local project repository prepared for
-    GitHub publishing.
-  profile_ai_prompt: null
-  tags:
-  - auto-registered
-  cron_schedule: null
-  cron_enabled: false
-  visibility: private
-  enabled: true
-- name: Kylie_Auto_Reply
-  local_path: /Users/peter/GitHub/Kylie_Auto_Reply
-  remote: Panbear1983/Kylie_Auto_Reply
-  default_branch: main
-  push_branch: main
-  protected_branches:
-  - main
-  - master
-  require_pr: false
-  ignore_patterns: []
-  profile_section: null
-  profile_featured: false
-  profile_description: Kylie Auto Reply is a Python project for automating a focused
-    local workflow.
-  profile_ai_prompt: null
-  tags:
-  - auto-registered
-  cron_schedule: null
-  cron_enabled: false
-  visibility: private
-  enabled: true
-- name: Mac_Health_Guard
-  local_path: /Users/peter/GitHub/Mac_Health_Guard
-  remote: Panbear1983/Mac_Health_Guard
-  default_branch: main
-  push_branch: main
-  protected_branches:
-  - main
-  - master
-  require_pr: false
-  ignore_patterns: []
-  profile_section: null
-  profile_featured: false
-  profile_description: Mac Health Guard is a Python project for automating a focused
-    local workflow.
-  profile_ai_prompt: null
-  tags:
-  - auto-registered
-  cron_schedule: null
-  cron_enabled: false
-  visibility: private
-  enabled: true
-- name: PeterPan-Portfolio-Website-redesign-framer.com
-  local_path: /Users/peter/GitHub/PeterPan Portfolio Website redesign (framer.com)
-  remote: Panbear1983/PeterPan-Portfolio-Website-redesign-framer.com
-  default_branch: main
-  push_branch: main
-  protected_branches:
-  - main
-  - master
-  require_pr: false
-  ignore_patterns: []
-  profile_section: null
-  profile_featured: false
-  profile_description: PeterPan Portfolio Website redesign framer.com is a Python
-    project for automating a focused local workflow.
-  profile_ai_prompt: null
-  tags:
-  - auto-registered
-  cron_schedule: null
-  cron_enabled: false
-  visibility: private
-  enabled: true
-- name: Resume_Profile
-  local_path: /Users/peter/GitHub/Resume_Profile
-  remote: Panbear1983/Resume_Profile
-  default_branch: main
-  push_branch: main
-  protected_branches:
-  - main
-  - master
-  require_pr: false
-  ignore_patterns: []
-  profile_section: null
-  profile_featured: false
-  profile_description: Resume Profile is a Python project for automating a focused
-    local workflow.
-  profile_ai_prompt: null
-  tags:
-  - auto-registered
-  cron_schedule: null
-  cron_enabled: false
-  visibility: private
-  enabled: true
-- name: Team_Room
-  local_path: /Users/peter/GitHub/Team_Room
-  remote: Panbear1983/Team_Room
-  default_branch: main
-  push_branch: main
-  protected_branches:
-  - main
-  - master
-  require_pr: false
-  ignore_patterns: []
-  profile_section: null
-  profile_featured: false
-  profile_description: Team Room is a local project repository prepared for GitHub
-    publishing.
-  profile_ai_prompt: null
-  tags:
-  - auto-registered
-  cron_schedule: null
-  cron_enabled: false
-  visibility: private
-  enabled: true
-- name: Travel_Agent
-  local_path: /Users/peter/GitHub/Travel_Agent
-  remote: Panbear1983/Travel_Agent
-  default_branch: main
-  push_branch: main
-  protected_branches:
-  - main
-  - master
-  require_pr: false
-  ignore_patterns: []
-  profile_section: null
-  profile_featured: false
-  profile_description: Travel Agent is a Python project for automating a focused local
-    workflow.
-  profile_ai_prompt: null
-  tags:
-  - auto-registered
-  - publish-ok
-  cron_schedule: null
-  cron_enabled: false
-  visibility: private
-  enabled: true
-- name: Update_Watchdog
-  local_path: /Users/peter/GitHub/Update_Watchdog
-  remote: Panbear1983/Update_Watchdog
-  default_branch: main
-  push_branch: main
-  protected_branches:
-  - main
-  - master
-  require_pr: false
-  ignore_patterns: []
-  profile_section: null
-  profile_featured: false
-  profile_description: Update Watchdog is a Python project for automating a focused
-    local workflow.
-  profile_ai_prompt: null
-  tags:
-  - auto-registered
-  cron_schedule: null
-  cron_enabled: false
-  visibility: private
-  enabled: true
-- name: Driver_Default
-  local_path: "/Users/peter/GitHub/\u5730\u7A96Driver_Default"
-  remote: Panbear1983/Driver_Default
-  default_branch: main
-  push_branch: main
-  protected_branches:
-  - main
-  - master
-  require_pr: false
-  ignore_patterns: []
-  profile_section: null
-  profile_featured: false
-  profile_description: Driver Default is a local project repository prepared for GitHub
-    publishing.
-  profile_ai_prompt: null
-  tags:
-  - auto-registered
-  cron_schedule: null
-  cron_enabled: false
-  visibility: private
   enabled: true

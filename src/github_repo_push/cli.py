@@ -427,24 +427,39 @@ def dashboard():
 
 
 @cli.command()
-@click.option("--dry-run", is_flag=True, help="Report drift without pushing anything.")
+@click.option("--dry-run", is_flag=True,
+              help="Print, per repo, what a real run would do (with the secret-scan verdict); push and send nothing.")
 @click.option("--no-push", is_flag=True, help="Report only; never push, even when ahead.")
 @click.option("--no-notify", is_flag=True, help="Skip the Telegram report.")
 def drift(dry_run, no_push, no_notify):
-    """Report fleet drift and push work that is already committed.
+    """Report drift and push work that is already committed, allowlisted repos only.
 
-    This is the unattended daily path. It never commits on your behalf: only
-    repos whose local branch is AHEAD of origin get pushed, and dirty worktrees
-    are reported, not staged. BEHIND/DIVERGED repos are reported, never forced.
+    This is the unattended daily path. Only the repos named in
+    config/loop_allowlist.txt (and its git-ignored .local companion) — the
+    same list `ghrp loop` uses — are looked at or pushed; every other repo is
+    reported as left alone. It never commits on your behalf: only allowlisted
+    repos whose local branch is AHEAD of origin get pushed, through the secret
+    scan (stricter for public repos). Dirty worktrees are reported, not staged;
+    BEHIND/DIVERGED repos are reported, never forced; a repo with no GitHub
+    copy, the wrong branch checked out, or old WIP auto-commits is held.
     """
+    from github_repo_push import allowlist as allowlist_mod
     from github_repo_push.notify import format_report, format_reconcile, send
 
+    os.environ.setdefault("GIT_TERMINAL_PROMPT", "0")
     registry = Registry(CONFIG_DIR)
     registry.load()
     syncer = Syncer(registry, DATA_DIR)
+    if dry_run:
+        syncer.alerts = False
+        syncer.record_history = False
+    allow = allowlist_mod.load(allowlist_mod.path_for(CONFIG_DIR))
 
-    entries = syncer.drift_sweep(dry_run=dry_run, push=not no_push)
-    report = format_report(entries)
+    entries = syncer.drift_sweep(dry_run=dry_run, push=not no_push, allowlist=allow)
+    notes = []
+    if not registry.has_local_file:
+        notes.append(f"Note: no config/{registry.local_repos_file.name}, so private repos are not in the registry.")
+    report = format_report(entries, dry_run=dry_run, allowlist=allow, notes=notes)
 
     # Registry-vs-GitHub check rides along on every drift run so a repo
     # deleted or created outside ghrp gets flagged here automatically,
@@ -452,9 +467,9 @@ def drift(dry_run, no_push, no_notify):
     reconcile_report = syncer.reconcile()
     full_report = report + "\n\n" + format_reconcile(reconcile_report)
 
-    # Screenshot drafts: retaken only for repos whose committed content changed,
-    # and only ever HELD for approval — this unattended job never publishes them.
-    shots_line = _refresh_screenshot_drafts(registry, capture=not dry_run)
+    # Screenshot drafts: retaken only for allowlisted repos whose committed content
+    # changed, and only ever HELD for approval — this unattended job never publishes them.
+    shots_line = _refresh_screenshot_drafts(registry, capture=not dry_run, allowlist=allow)
     if shots_line:
         full_report += "\n\n" + shots_line
     click.echo(full_report)
@@ -541,10 +556,12 @@ def loop_cmd(dry_run, show_install):
     click.echo(format_result(result))
 
 
-def _refresh_screenshot_drafts(registry, capture: bool = True) -> str:
+def _refresh_screenshot_drafts(registry, capture: bool = True, allowlist=None) -> str:
     from github_repo_push import screenshots
 
     for config in registry.repos:
+        if allowlist is not None and config.name not in allowlist:
+            continue  # drift leaves repos off the allowlist alone
         if not config.enabled or not screenshots.has_scenes(config):
             continue
         if capture:

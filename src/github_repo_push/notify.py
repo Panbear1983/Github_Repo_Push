@@ -123,31 +123,58 @@ def format_reconcile(report) -> str:
     return "\n".join(lines)
 
 
-def format_report(entries, pushed_only: bool = False) -> str:
-    """Render drift entries as a plain-text Telegram message."""
+def format_report(entries, pushed_only: bool = False, dry_run: bool = False, allowlist=None,
+                  notes=None) -> str:
+    """Render drift entries as a plain-text Telegram message.
+
+    Only allowlisted repos are counted; the rest are listed once, by name, as
+    left alone (drift never looks at or pushes them).
+    """
     if not entries:
         return "ghrp drift: no repos registered."
 
+    left_alone = [e for e in entries if e.left_alone]
+    entries = [e for e in entries if not e.left_alone]
     attention = [e for e in entries if e.needs_attention]
     pushed = [e for e in entries if e.pushed]
-    lines = [f"ghrp drift — {len(entries)} repos"]
+    would = [e for e in entries if e.would_push]
+    head = f"ghrp drift — {len(entries)} repos on the allowlist"
+    if dry_run:
+        head += " (DRY RUN — nothing pushed, nothing sent)"
+    lines = [head]
+    if allowlist is not None:
+        if not allowlist.entries:
+            lines.append("Allowlist names no repo — drift pushed nothing.")
+        lines += [f"Allowlist problem: {p}" for p in allowlist.problems]
+    lines += list(notes or [])
 
     if pushed:
         lines.append("")
         lines.append("Pushed:")
         lines += [f"  {e.repo}: {e.summary()}" for e in pushed]
 
-    noteworthy = [e for e in attention if not e.pushed]
+    if would:
+        lines.append("")
+        lines.append("Would push:")
+        lines += [f"  {e.repo}: {e.summary()}" for e in would]
+
+    noteworthy = [e for e in attention if not e.pushed and not e.would_push]
     if noteworthy:
         lines.append("")
         lines.append("Needs you:")
         lines += [f"  {e.repo}: {e.summary()}" for e in noteworthy]
 
-    if not pushed and not noteworthy:
+    if not pushed and not would and not noteworthy:
         lines.append("")
         lines.append("All clean — nothing to push, nothing uncommitted.")
 
-    clean = len(entries) - len(attention) - len(pushed)
+    done = len(would) if dry_run else len(pushed)
+    clean = len(entries) - len(noteworthy) - done
     lines.append("")
-    lines.append(f"{len(pushed)} pushed · {len(noteworthy)} need attention · {max(clean, 0)} clean")
+    lines.append(f"{done} {'would push' if dry_run else 'pushed'} · {len(noteworthy)} need attention · "
+                 f"{max(clean, 0)} clean")
+    if left_alone:
+        lines.append("")
+        lines.append(f"Left alone, not on the allowlist ({len(left_alone)}): "
+                     + ", ".join(e.repo for e in left_alone))
     return "\n".join(lines)

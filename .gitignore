@@ -14,3 +14,8 @@ build/
 .env.*
 !.env.example
 reports/
+
+# Local-only config (card t_f00beeb9): private repo names, Mac paths, backups.
+config/*.local.yaml
+config/*.local.txt
+config/*.bak*

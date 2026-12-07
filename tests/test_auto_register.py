@@ -125,8 +125,11 @@ class AutoRegisterTests(unittest.TestCase):
         discover.auto_register(self._registry(), self.ws.base, FakeGitHub())
         again = discover.auto_register(self._registry(), self.ws.base, FakeGitHub())
         self.assertEqual(again.added, [])
-        data = yaml.safe_load((self.ws.config_dir / "repos.yaml").read_text())
+        # A newly added repo goes to the git-ignored local file, never the public repos.yaml.
+        data = yaml.safe_load((self.ws.config_dir / "repos.local.yaml").read_text())
         self.assertEqual([r["name"] for r in data["repos"]], ["Once"])
+        public = yaml.safe_load((self.ws.config_dir / "repos.yaml").read_text())
+        self.assertEqual(public["repos"], [])
 
     def test_sensitive_public_repo_keeps_generic_description_and_stays_off_profile(self):
         self.ws.make_repo("Tax_Helper", files={"README.md": "# Tax\n\nMy 2025 refund details.\n", "a.py": ""},

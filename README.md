@@ -82,6 +82,7 @@ python3 -m github_repo_push.cli profile-update --push
 | `screenshots status` | README facts per repo and pictures waiting for approval |
 | `screenshots approve <repo>` / `discard <repo>` | Publish or throw away a repo's waiting pictures |
 | `loop [--dry-run] [--install]` | Push already-committed work in the repos named in `config/loop_allowlist.txt` only, keep their READMEs and pictures current (see below) |
+| `drift [--dry-run] [--no-push] [--no-notify]` | The 09:00 job: report and push already-committed work, allowlisted repos only (see below) |
 
 ### The loop (`ghrp loop`)
 
@@ -92,7 +93,9 @@ hourly by launchd:
 
 1. **Named repos only.** The loop touches only the repos listed by name in
    `config/loop_allowlist.txt` (one registry name per line; add `public`
-   after the name when its GitHub copy is public). Everything else is left
+   after the name when its GitHub copy is public), plus the git-ignored
+   `config/loop_allowlist.local.txt` for private repos, whose names this
+   public repo does not carry. Everything else is left
    alone and listed as such. A new folder in `~/GitHub` is never registered,
    and the loop never creates a repo on GitHub: a listed repo with no
    `origin` remote is held for a person. No allowlist file, or no names in
@@ -165,8 +168,20 @@ alone because they are not listed.
 
 The launchd job (`com.panbear.ghrp-loop`, hourly) is installed by Jarvis from
 the `--install` text; the checked-in template is
-`scripts/launchd/com.panbear.ghrp-loop.plist.template`. The 09:00 drift job is
-separate and unchanged (it still pushes every registered repo that is ahead).
+`scripts/launchd/com.panbear.ghrp-loop.plist.template`.
+
+### The daily drift job (`ghrp drift`)
+
+The 09:00 launchd job (`com.panbear.ghrp-drift`) reads the same allowlist with
+the same loader (card t_f00beeb9, 2026-12-07). Only listed repos are fetched,
+reported and pushed; every other registered repo is named once as "left
+alone". It pushes only work that is already committed, when the repo is ahead,
+through the secret scan with the loop's rule (stricter when the allowlist says
+`public` or the registry says `visibility: public`). It holds, for a person, a
+repo with no `origin` remote (it never creates a GitHub repo), a repo checked
+out on another branch than the registry's, and outgoing `WIP auto-commit`
+commits. `ghrp drift --dry-run --no-notify` prints what a real run would push,
+with the scan verdict, and pushes and sends nothing.
 
 ### Dashboard
 
@@ -209,7 +224,9 @@ through the normal guarded path. Nothing outside the marked block is touched.
 
 Canonical config lives in this repo's `config/` directory:
 
-- `repos.yaml` — the registry: local path, remote, branches, per-repo ignore patterns, profile metadata, `enabled` flag
+- `repos.yaml` — the registry's public part: remote, branches, per-repo ignore patterns, profile metadata, `enabled` flag, for repos whose GitHub copy is public only. No Mac paths: a repo lives in `~/GitHub/<name>` (`GHRP_REPOS_BASE` overrides the folder)
+- `repos.local.yaml` (git-ignored, never published) — the registry's private part: private repos, plus per-repo local overrides for public ones (an entry with the same name replaces just the keys it sets, e.g. `local_path` for a folder whose name differs). Anything ghrp adds to the registry is written here; moving an entry into `repos.yaml` is a person's decision
+- `loop_allowlist.txt` / `loop_allowlist.local.txt` (git-ignored) — the repos `ghrp loop` and `ghrp drift` may push
 - `profile_readme.yaml` — profile README sections/entries (titles, sub-path links, heading levels, preambles); mirrors the live README
 - `push_rules.yaml` — global defaults: owner, commit message template, global ignore patterns, protected branches
 
@@ -242,6 +259,8 @@ Every repository under `~/GitHub` (public and private) follows a zero-trust cred
 - **Profile fidelity**: the generator's output is locked byte-identical to the live profile README by a golden test.
 - **Screenshots, safe by construction**: pictures can't be scanned for secrets, so scenes use demo data (and a scene script that reaches for real data is refused) or are a folder-names-only project map. Manual `screenshots refresh` / drift drafts still wait for an explicit approve; the loop publishes safe pictures directly.
 - **Loop never goes public, never creates**: the loop touches only the repos named in `config/loop_allowlist.txt`, never registers a new folder, never creates a GitHub repo, never commits unfinished work, and pushes public repos only after the stricter scan.
+- **Drift obeys the same list**: the 09:00 drift job pushes only allowlisted repos, with the same scan rule and holds; the rest are reported as left alone.
+- **No private names in this public repo's config**: private repos and Mac paths live in git-ignored `config/*.local.*` files.
 
 ## Layout
 

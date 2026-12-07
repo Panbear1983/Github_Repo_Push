@@ -107,6 +107,16 @@ def one_line(text: Optional[str], limit: int = 220) -> str:
     return flat if len(flat) <= limit else flat[: limit - 1].rstrip() + "…"
 
 
+def old_wip_commits(git_repo: GitRepo, branch: str) -> list[str]:
+    """Short hashes of not-yet-pushed commits whose subject starts 'WIP auto-commit'.
+    Held by both `ghrp loop` and `ghrp drift`: a person decides about them."""
+    ref = f"origin/{branch}"
+    rng = f"{ref}..HEAD" if git_repo.get_commit_hash(ref) else "HEAD"
+    lines = git_repo.run(["log", "--format=%h %s", rng], check=False).stdout.splitlines()
+    return [ln.split(" ", 1)[0] for ln in lines
+            if len(ln.split(" ", 1)) == 2 and ln.split(" ", 1)[1].startswith(OLD_WIP_SUBJECT)]
+
+
 def hook_syntax_problem(git_repo: GitRepo) -> Optional[str]:
     """`bash -n` on the hooks git will run; the 2026-11-26 pre-push breakage
     showed up only as a failed push, so name it plainly instead."""
@@ -307,7 +317,7 @@ class Loop:
 
     def _strict(self, config: RepoConfig) -> bool:
         """The stricter scan: the allowlist marks it public, or the registry says public."""
-        return self.allowlist.marked_public(config.name) or config.visibility == "public"
+        return allowlist_mod.strict_scan_for(self.allowlist, config)
 
     # -- entry point --
     def run(self) -> LoopResult:
@@ -556,12 +566,7 @@ class Loop:
             out.note(f"{len(allowed)} uncommitted file(s) left alone — the loop never commits unfinished work")
 
     def _old_wip_commits(self, git_repo: GitRepo, branch: str) -> list[str]:
-        """Short hashes of not-yet-pushed commits whose subject starts 'WIP auto-commit'."""
-        ref = f"origin/{branch}"
-        rng = f"{ref}..HEAD" if git_repo.get_commit_hash(ref) else "HEAD"
-        lines = git_repo.run(["log", "--format=%h %s", rng], check=False).stdout.splitlines()
-        return [ln.split(" ", 1)[0] for ln in lines
-                if len(ln.split(" ", 1)) == 2 and ln.split(" ", 1)[1].startswith(OLD_WIP_SUBJECT)]
+        return old_wip_commits(git_repo, branch)
 
     def _readme_step(self, config: RepoConfig, git_repo: GitRepo, out: RepoOutcome) -> None:
         """README intro (C) and pictures (E). Never fatal: a README problem is
@@ -777,7 +782,8 @@ def format_result(result: LoopResult) -> str:
             lines.append(f"Allowlist: {where} names no repo — the loop touched no repo")
         else:
             public = [n for n in allow.names() if allow.marked_public(n)]
-            lines.append(f"Allowlist: {len(allow.entries)} repo(s) in {where}"
+            read = " + ".join(f"config/{name}" for name in allow.files_read) or where
+            lines.append(f"Allowlist: {len(allow.entries)} repo(s) in {read}"
                          + (f" ({len(public)} marked public)" if public else ""))
         lines += [f"Allowlist problem: {p}" for p in allow.problems]
     if result.not_registered:

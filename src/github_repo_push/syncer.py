@@ -66,24 +66,38 @@ class DriftEntry:
     pushed: bool = False
     commits_pushed: int = 0
     error: Optional[str] = None
+    left_alone: bool = False        # not on the allowlist: not looked at, never pushed
+    held: Optional[str] = None      # on the allowlist, ahead, but held for a person (why)
+    strict: bool = False            # the stricter secret scan (public GitHub copy)
+    would_push: bool = False        # dry run: a real run would push `commits_pushed` commits
 
     @property
     def needs_attention(self) -> bool:
-        return bool(self.error) or self.dirty_files > 0 or self.sync_status in (
+        if self.left_alone:
+            return False
+        return bool(self.error) or bool(self.held) or self.dirty_files > 0 or self.sync_status in (
             SyncStatus.BEHIND,
             SyncStatus.DIVERGED,
         )
 
     def summary(self) -> str:
+        if self.left_alone:
+            return "left alone (not on the allowlist)"
         if self.error:
             return f"FAILED — {self.error}"
-        if self.sync_status is SyncStatus.BEHIND:
+        n = self.commits_pushed
+        commits = f"{n} commit{'s' if n != 1 else ''}"
+        if self.held:
+            base = f"HELD, not pushed — {self.held}"
+        elif self.sync_status is SyncStatus.BEHIND:
             base = "BEHIND origin"
         elif self.sync_status is SyncStatus.DIVERGED:
             base = "DIVERGED from origin"
         elif self.pushed:
-            n = self.commits_pushed
-            base = f"PUSHED {n} commit{'s' if n != 1 else ''}"
+            base = f"PUSHED {commits}"
+        elif self.would_push:
+            scan = "stricter secret scan (public repo)" if self.strict else "secret scan"
+            base = f"WOULD PUSH {commits} ({scan} passes)"
         elif self.sync_status is SyncStatus.AHEAD:
             base = "AHEAD (not pushed)"
         else:
@@ -360,8 +374,19 @@ class Syncer:
             self._save_history(record)
             return PushResult(False, record, f"Push failed: {e}")
 
-    def drift_sweep(self, dry_run: bool = False, push: bool = True) -> list[DriftEntry]:
-        """Report drift across the fleet, pushing only work that is already committed.
+    def drift_sweep(self, dry_run: bool = False, push: bool = True, allowlist=None) -> list[DriftEntry]:
+        """Report drift across the allowlisted repos, pushing only work that is already committed.
+
+        Only repos named in the loop's allowlist (config/loop_allowlist.txt and
+        its git-ignored .local companion, read by the same loader) are looked
+        at or pushed; every other registered repo gets a "left alone" entry and
+        is not even fetched (card t_f00beeb9, 2026-12-07). The push is held for
+        a person when the repo has no 'origin' remote (drift never creates a
+        GitHub repo), when it is checked out on another branch than the one the
+        registry pushes, or when the outgoing commits include the earlier
+        loop's "WIP auto-commit" commits — the same holds as `ghrp loop`.
+        Pushes go through push_repo with the same scan rule as the loop:
+        stricter when the allowlist marks the repo public or the registry says public.
 
         This is the unattended path used by the daily routine, so it never commits
         on the user's behalf — `push_repo(auto_commit=False)` skips all staging and
@@ -371,12 +396,25 @@ class Syncer:
         wholesale: a repo that is both dirty *and* ahead would never get its
         committed work published. Here dirt is reported but does not block the push.
         BEHIND/DIVERGED keep push_repo's existing refusal and are never forced.
+
+        `dry_run` pushes nothing and, for each repo that would push, runs the
+        same (read-only) secret scan a real push runs, so the report says
+        whether the push would go through.
         """
+        from github_repo_push import allowlist as allowlist_mod
+        from github_repo_push.loop import OLD_WIP_SUBJECT, _finding_lines, old_wip_commits, one_line
+
+        if allowlist is None:
+            allowlist = allowlist_mod.load(allowlist_mod.path_for(Path(self.registry.config_dir)))
         entries: list[DriftEntry] = []
         for config in self.registry.repos:
             if not config.enabled:
                 continue
-            entry = DriftEntry(repo=config.name, sync_status=SyncStatus.UNTRACKED)
+            if config.name not in allowlist:
+                entries.append(DriftEntry(repo=config.name, sync_status=SyncStatus.UNTRACKED, left_alone=True))
+                continue
+            entry = DriftEntry(repo=config.name, sync_status=SyncStatus.UNTRACKED,
+                               strict=allowlist_mod.strict_scan_for(allowlist, config))
             try:
                 state = self.check_repo_state(config)
                 entry.sync_status = state.sync_status
@@ -390,8 +428,27 @@ class Syncer:
 
                 if state.sync_status is SyncStatus.AHEAD:
                     entry.commits_pushed = self._count_outgoing(git_repo, config.push_branch)
-                    if push and not dry_run:
-                        result = self.push_repo(config, auto_commit=False, skip_profile=True)
+                    branch = git_repo.run(["branch", "--show-current"], check=False).stdout.strip()
+                    old_wip = old_wip_commits(git_repo, config.push_branch)
+                    if not git_repo.get_remote_url("origin"):
+                        entry.held = "no GitHub copy linked (no 'origin' remote); drift never creates GitHub repos"
+                    elif branch != config.push_branch:
+                        entry.held = (f"checked out on '{branch or 'detached HEAD'}', "
+                                      f"but the registry pushes '{config.push_branch}'")
+                    elif old_wip:
+                        entry.held = (f"{len(old_wip)} outgoing '{OLD_WIP_SUBJECT}' commit(s) "
+                                      f"({', '.join(old_wip[:3])}{' ...' if len(old_wip) > 3 else ''}); a person decides")
+                    elif dry_run:
+                        ok, detail = self.scan_outgoing(git_repo, config.push_branch, strict=entry.strict)
+                        if ok:
+                            entry.would_push = True
+                        else:
+                            scan = "stricter secret scan" if entry.strict else "secret scan"
+                            entry.error = (f"{scan} would block the push: "
+                                           + one_line(" ".join(_finding_lines(detail)), 300))
+                    elif push:
+                        result = self.push_repo(config, auto_commit=False, skip_profile=True,
+                                                strict_scan=entry.strict)
                         entry.pushed = result.success
                         if not result.success:
                             entry.error = result.record.error or result.message

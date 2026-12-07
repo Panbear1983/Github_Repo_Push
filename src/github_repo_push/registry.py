@@ -15,16 +15,60 @@ from github_repo_push.models import (
     ProfileSectionConfig,
     ProfileRepoConfig,
     PushRulesConfig,
+    default_local_path,
 )
 
 
+LOCAL_REPOS_FILE = "repos.local.yaml"
+TRACKED = "tracked"
+LOCAL = "local"
+
+TRACKED_HEADER = """\
+# ghrp registry, PUBLIC part. This file is published with the Github_Repo_Push
+# repo, so it lists only repos whose GitHub copy is public, and no Mac paths:
+# a repo lives in ~/GitHub/<name> unless config/repos.local.yaml says otherwise.
+# Private repos and local paths go in config/repos.local.yaml (git-ignored).
+"""
+LOCAL_HEADER = """\
+# ghrp registry, LOCAL part (git-ignored, never published). Private repos, and
+# local overrides for repos in config/repos.yaml (an entry with the same name
+# replaces just the keys it sets, e.g. local_path for a folder whose name differs).
+"""
+
+
+def _read_repo_list(path: Path) -> list[dict]:
+    if not path.exists():
+        return []
+    with open(path) as f:
+        data = yaml.safe_load(f) or {}
+    return [dict(r) for r in (data.get("repos") or []) if isinstance(r, dict) and r.get("name")]
+
+
 class Registry:
+    """The repo registry, kept in two files (card t_f00beeb9, 2026-12-07).
+
+    config/repos.yaml is tracked in this PUBLIC repo, so it holds only repos
+    whose GitHub copy is public and no Mac paths (a missing `local_path`
+    means ~/GitHub/<name>). config/repos.local.yaml is git-ignored and holds
+    everything else: private repos, and per-repo local overrides for tracked
+    ones (e.g. a folder whose name differs). An entry in the local file with
+    the name of a tracked entry overrides just the keys it sets.
+
+    Writes never put anything new in the tracked file: a repo added by any
+    command lands in the local file, and moving it to the tracked file is a
+    person's decision.
+    """
+
     def __init__(self, config_dir: Path):
         self.config_dir = config_dir
         self.repos_file = config_dir / "repos.yaml"
+        self.local_repos_file = config_dir / LOCAL_REPOS_FILE
         self.profile_file = config_dir / "profile_readme.yaml"
         self.push_rules_file = config_dir / "push_rules.yaml"
         self._repos: list[RepoConfig] = []
+        self._source: dict[str, str] = {}          # name -> TRACKED | LOCAL
+        self._tracked_raw: dict[str, dict] = {}    # tracked entries as read
+        self._overrides: dict[str, dict] = {}      # local keys laid over tracked entries
         self._profile_config: Optional[ProfileReadmeConfig] = None
         self._push_rules: Optional[PushRulesConfig] = None
 
@@ -34,13 +78,32 @@ class Registry:
         self._load_profile()
         self._load_push_rules()
 
+    @property
+    def has_local_file(self) -> bool:
+        return self.local_repos_file.exists()
+
+    def source_of(self, name: str) -> Optional[str]:
+        return self._source.get(name)
+
     def _load_repos(self) -> None:
-        if not self.repos_file.exists():
-            self._repos = []
-            return
-        with open(self.repos_file) as f:
-            data = yaml.safe_load(f) or {}
-        self._repos = [RepoConfig(**repo) for repo in data.get("repos", [])]
+        tracked = _read_repo_list(self.repos_file)
+        local = _read_repo_list(self.local_repos_file)
+        self._tracked_raw = {r["name"]: r for r in tracked}
+        self._overrides = {}
+        self._source = {}
+        merged: dict[str, dict] = {}
+        for raw in tracked:
+            merged[raw["name"]] = dict(raw)
+            self._source[raw["name"]] = TRACKED
+        for raw in local:
+            name = raw["name"]
+            if self._source.get(name) == TRACKED:
+                self._overrides[name] = dict(raw)
+                merged[name].update(raw)
+            else:
+                merged[name] = dict(raw)
+                self._source[name] = LOCAL
+        self._repos = [RepoConfig(**repo) for repo in merged.values()]
 
     def _load_profile(self) -> None:
         if not self.profile_file.exists():
@@ -81,10 +144,44 @@ class Registry:
         self._push_rules = PushRulesConfig(defaults=data.get("defaults", {}))
 
     def save_repos(self) -> None:
-        """Save repos to YAML."""
-        data = {"repos": [repo.model_dump() for repo in self._repos]}
+        """Save the registry: tracked entries to repos.yaml (no paths), the rest
+        and every local override to the git-ignored repos.local.yaml."""
+        tracked_out: list[dict] = []
+        local_out: list[dict] = []
+        for repo in self._repos:
+            data = repo.model_dump()
+            path = data.pop("local_path")
+            path_is_default = str(Path(path).expanduser()) == default_local_path(repo.name)
+            if self._source.get(repo.name) != TRACKED:
+                entry = {"name": repo.name}
+                if not path_is_default:
+                    entry["local_path"] = path
+                entry.update({k: v for k, v in data.items() if k != "name"})
+                local_out.append(entry)
+                continue
+            local_keys = set(self._overrides.get(repo.name, {})) - {"name", "local_path"}
+            raw = self._tracked_raw.get(repo.name, {})
+            entry = {}
+            for key, value in data.items():
+                if key in local_keys:
+                    if key in raw:
+                        entry[key] = raw[key]
+                    continue
+                entry[key] = value
+            tracked_out.append(entry)
+            override = {"name": repo.name}
+            if not path_is_default:
+                override["local_path"] = path
+            override.update({k: data[k] for k in sorted(local_keys) if k in data})
+            if len(override) > 1:
+                local_out.append(override)
         with open(self.repos_file, "w") as f:
-            yaml.dump(data, f, sort_keys=False, default_flow_style=False)
+            f.write(TRACKED_HEADER)
+            yaml.dump({"repos": tracked_out}, f, sort_keys=False, default_flow_style=False, allow_unicode=True)
+        if local_out or self.local_repos_file.exists():
+            with open(self.local_repos_file, "w") as f:
+                f.write(LOCAL_HEADER)
+                yaml.dump({"repos": local_out}, f, sort_keys=False, default_flow_style=False, allow_unicode=True)
 
     def save_profile(self) -> None:
         """Save profile config to YAML."""
@@ -144,6 +241,9 @@ class Registry:
         repo = self.get_repo(name)
         if repo:
             self._repos.remove(repo)
+            self._source.pop(name, None)
+            self._tracked_raw.pop(name, None)
+            self._overrides.pop(name, None)
             self.save_repos()
             return True
         return False

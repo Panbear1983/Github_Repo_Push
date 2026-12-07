@@ -20,6 +20,11 @@ No file, or an empty one, means the loop touches nothing. A line that cannot
 be read (an unknown word after the name, two names on one line) is skipped and
 reported, so a typo can only ever leave a repo out, never let one in with a
 weaker scan.
+
+Two files, one list (card t_f00beeb9): this repo is public, so the tracked
+config/loop_allowlist.txt names only public repos; private repos go in the
+git-ignored config/loop_allowlist.local.txt, same format. `ghrp drift` (the
+09:00 job) reads the same list with this same loader and pushes nothing else.
 """
 
 from __future__ import annotations
@@ -28,6 +33,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 ALLOWLIST_FILE = "loop_allowlist.txt"
+LOCAL_ALLOWLIST_FILE = "loop_allowlist.local.txt"
 PUBLIC_MARK = "public"
 
 
@@ -37,6 +43,7 @@ class Allowlist:
     exists: bool = False
     entries: dict[str, bool] = field(default_factory=dict)  # name -> marked public
     problems: list[str] = field(default_factory=list)
+    files_read: list[str] = field(default_factory=list)     # file names that were found and read
 
     def __contains__(self, name: object) -> bool:
         return name in self.entries
@@ -52,16 +59,38 @@ def path_for(config_dir: Path) -> Path:
     return config_dir / ALLOWLIST_FILE
 
 
+def local_path_for(path: Path) -> Path:
+    """The git-ignored companion file next to the allowlist (card t_f00beeb9):
+    loop_allowlist.txt -> loop_allowlist.local.txt. It names the private repos,
+    so their names never go into this public repo."""
+    return path.with_name(f"{path.stem}.local{path.suffix}")
+
+
+def strict_scan_for(allow: "Allowlist", config) -> bool:
+    """The one rule for the stricter secret scan, shared by `ghrp loop` and
+    `ghrp drift`: the allowlist marks the repo public, or the registry says public."""
+    return allow.marked_public(config.name) or config.visibility == "public"
+
+
 def load(path: Path) -> Allowlist:
+    """Read the allowlist file and its git-ignored local companion, if present.
+    Both use the same line format; a name in either file is on the list."""
     result = Allowlist(path=path)
+    for source in (path, local_path_for(path)):
+        _read_into(result, source)
+    return result
+
+
+def _read_into(result: Allowlist, path: Path) -> None:
     try:
         text = path.read_text(encoding="utf-8")
     except FileNotFoundError:
-        return result
+        return
     except OSError as exc:
-        result.problems.append(f"could not read {path.name} ({exc.strerror or exc}); the loop touches no repo")
-        return result
+        result.problems.append(f"could not read {path.name} ({exc.strerror or exc}); no repo is taken from it")
+        return
     result.exists = True
+    result.files_read.append(path.name)
     for number, raw in enumerate(text.splitlines(), start=1):
         line = raw.split("#", 1)[0].strip()
         if not line:
@@ -76,4 +105,3 @@ def load(path: Path) -> Allowlist:
             result.entries[name] = result.entries[name] or bool(rest)
             continue
         result.entries[name] = bool(rest)
-    return result
