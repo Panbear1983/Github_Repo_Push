@@ -10,5 +10,27 @@
 # never creates a repo on GitHub. A line it cannot read is skipped and
 # reported, so a typo can only leave a repo out.
 #
-# No repo is listed yet (card t_fa6610dd, 2026-12-07): the list is decided by
-# Peter/Jarvis, never guessed. With no names here the loop touches nothing.
+# Seeded 2026-12-07 (card t_fa6610dd; list decided by Jarvis, never guessed):
+# the repos that were on the push list before the loop began adding repos on
+# its own on 2026-12-04. `public` marks the ones whose GitHub copy is public.
+# To stop the loop touching a repo, delete its line.
+
+Agent_Control_Desk public
+Github_Repo_Push public
+Panbear1983 public
+Funnel_Network_engine public
+Machine_Learning_Projects public
+ML_PROJECT_-Object_Recognition-_Reconnaissance_drone_footage public
+ML_PROJECT_Lung_Cancer_Prediction public
+ML_PROJECT_Tracking_Barbell_Exercises public
+Multi-Funtion_SOC_Agent_Research public
+Alpaca_Paper_Trader
+CHC_Rental
+Claude_Voice_Defaults
+Family_Budget_Dashboard
+Financial_Reporting_Bot
+Hermes_Telegram_Bridge
+Investment_Strategy_Research_2026
+Kash_Realestate_Property
+automated-media-pipeline
+panbear-daily
