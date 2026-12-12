@@ -224,7 +224,7 @@ class ContentGuardTests(unittest.TestCase):
             '+primary_key = "acct_9f8e7d6c5b4a3f2e1d0c"',
             '+idempotency_key = "550e8400-e29b-41d4-a716-446655440000"',
             '+token_url = "https://oauth2.googleapis.com/token"',
-            '+key_path = "/Users/peter/.ssh/known_hosts"',
+            '+key_path = "/Users/you/.ssh/known_hosts"',
             '+max_tokens = 4096',
         ]) + "\n"
         self.assertEqual(scan(["src/app.py"], safe_lines), 0)

@@ -132,7 +132,7 @@ class GuardAndCardUnitTests(unittest.TestCase):
         ws = Workspace.create()
         try:
             bad = {
-                "env": "open('.env')", "home": "Path.home() / 'x'", "users": "open('/Users/peter/a')",
+                "env": "open('.env')", "home": "Path.home() / 'x'", "users": "open('/Users/you/a')",
                 "db": "import sqlite3", "csv": "pd.read_csv(p)", "net": "requests.get(u)",
                 "registry": "os.getenv('GHRP_CONFIG_DIR')",
             }

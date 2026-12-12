@@ -18,5 +18,5 @@ Copy or merge the section below into every repository's `AGENTS.md` and `CLAUDE.
 4. **Never print secret values**:
    - Logs, error messages, test outputs, and alerts must never print secret values. Report only the credential type, file path, line number, and commit hash.
 5. **Pre-commit & push guardrails**:
-   - Every repository under `~/GitHub` runs `/Users/peter/GitHub/Github_Repo_Push/scripts/secret_scan.sh` in its `pre-commit` hook (`scripts/install_hooks.sh`) and per-commit during `ghrp` pushes.
+   - Every repository under `~/GitHub` runs `~/GitHub/Github_Repo_Push/scripts/secret_scan.sh` in its `pre-commit` hook (`scripts/install_hooks.sh`) and per-commit during `ghrp` pushes.
    - Do not bypass hooks with `--no-verify`. If a legitimate non-secret triggers a false positive, mark the line with `secretscan:allow` or add a narrow `<TYPE> <path-regex>` rule to `.secretscan-allow` at the repository root.
